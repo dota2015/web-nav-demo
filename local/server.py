@@ -116,7 +116,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def send_shared(self, path):
         name = os.path.basename(path)
-        if name not in ("road-math.js", "nav-app.js", "nav-logic.js", "nav.css"):
+        if name not in ("road-math.js", "nav-app.js", "nav-logic.js", "nav.css", "version.js"):
             return self.send_error(404)
         self.send_path(os.path.join(SHARED, name))
 

@@ -194,11 +194,22 @@
     return route.drive || route;
   }
 
+  function indexOnPath(path, d) {
+    const { cum } = path;
+    const dist = clamp(d, 0, path.total);
+    let lo = 0, hi = cum.length - 2;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (cum[mid] <= dist) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo;
+  }
+
   function pointOnPath(path, d) {
     const { pts, cum } = path;
     const dist = clamp(d, 0, path.total);
-    let i = 0;
-    while (i < cum.length - 2 && cum[i + 1] < dist) i++;
+    const i = indexOnPath(path, dist);
     const a = pts[i], b = pts[i + 1] || pts[i];
     const span = (cum[i + 1] - cum[i]) || 1;
     const k = clamp((dist - cum[i]) / span, 0, 1);
@@ -296,6 +307,38 @@
       samples.push({ d, s: Math.max(0, d), mileage: d, x: 0, z: -d, hd: 0, kappa: 0 });
     }
     return samples;
+  }
+
+  function worldSamples(route, fromS, toS) {
+    if (!route) return straightSamples();
+    const path = pathOf(route);
+    const origin = route.origin || route.pts[0];
+    const start = fromS == null ? -VIEW_BACK : fromS;
+    const end = toS == null ? path.total + VIEW_AHEAD : toS;
+    const samples = [];
+    for (let d = start; d <= end + 0.01; d += SAMPLE_STEP) {
+      const onRoute = clamp(d, 0, path.total);
+      const p = pointAt(route, d);
+      const h = headingOnPath(path, onRoute);
+      const en = xy(p, origin);
+      samples.push({
+        d,
+        s: onRoute,
+        mileage: d,
+        x: en[0],
+        z: -en[1],
+        hd: h * RAD,
+        kappa: curvatureAt(route, onRoute),
+      });
+    }
+    return samples;
+  }
+
+  function carWorldPose(route, s, frameHead) {
+    const origin = route.origin || route.pts[0];
+    const p = pointAt(route, s);
+    const en = xy(p, origin);
+    return { east: en[0], north: en[1], head: frameHead };
   }
 
   function ribbonWidth(samples, lat0, lat1) {
@@ -581,6 +624,8 @@
     headingAt,
     sampleRoute,
     straightSamples,
+    worldSamples,
+    carWorldPose,
     offsetPoint,
     ribbonWidth,
     turnMarks,

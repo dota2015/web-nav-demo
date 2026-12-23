@@ -9,6 +9,8 @@ Linux 车机导航 demo：高德 JS API 2.0 导航（左栏地图/引导/路口�
 
 手机请横屏使用；竖屏会提示旋转设备。
 
+页面左上角班次栏显示版本号，定义在 `shared/version.js`。本地页和 `python3 cf/build.py` 都会带上同一标识。
+
 ## 高德密钥
 
 仓库不再保存高德 Web Key 和安全密钥。页面通过 `/config.js` 读取运行时配置：

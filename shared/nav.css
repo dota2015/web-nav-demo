@@ -5,6 +5,21 @@ html,body { margin:0; width:100%; height:100%; height:100dvh; overflow:hidden; o
 #shift { padding:16px 20px 10px; }
 #shift .time { font-size:34px; font-weight:800; }
 #shift .badge { background:#19b96b; color:#fff; border-radius:6px; padding:3px 10px; font-size:14px; vertical-align:middle; margin-left:10px; }
+#appVer {
+  display:inline-block;
+  margin-left:10px;
+  vertical-align:middle;
+  pointer-events:none;
+  font-size:11px;
+  line-height:1.2;
+  letter-spacing:.02em;
+  color:rgba(226,236,242,.82);
+  background:rgba(8,16,24,.42);
+  border:1px solid rgba(255,255,255,.1);
+  border-radius:999px;
+  padding:3px 8px;
+  white-space:nowrap;
+}
 #stats { margin:8px 16px; background:#16283a; border-radius:10px; padding:10px 14px; font-size:16px; color:#cfe0ea; }
 #taskname { text-align:center; font-size:19px; font-weight:700; padding:6px 10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #map { flex:1; position:relative; min-height:0; }
@@ -51,7 +66,8 @@ button { font:inherit; min-height:56px; padding:0 20px; border:0; border-radius:
 button:disabled { opacity:.4; }
 .carpulse { animation:pulse 1.6s infinite; }
 @keyframes pulse { 0%{opacity:.55} 50%{opacity:.12} 100%{opacity:.55} }
-#junction { left:auto; right:16px; top:300px; bottom:auto; width:280px; height:220px; overflow:hidden; }
+#junction { left:auto; right:16px; top:300px; bottom:auto; width:280px; height:220px; overflow:hidden; display:none; }
+#junction.show { display:block; }
 #junction, #junction * { visibility:hidden !important; pointer-events:none; }
 #junction.show, #junction.show * { visibility:visible !important; pointer-events:auto; }
 #junction .jlabel { position:absolute; z-index:5; left:0; right:0; top:0; padding:8px 14px; background:rgba(13,24,36,.88); font-size:16px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -71,6 +87,7 @@ button:disabled { opacity:.4; }
   #shift { padding:6px 10px 2px; }
   #shift .time { font-size:15px; }
   #shift .badge { font-size:11px; padding:1px 6px; margin-left:6px; border-radius:4px; }
+  #appVer { margin-left:6px; font-size:9px; padding:1px 6px; }
   #stats { margin:4px 8px; padding:4px 8px; font-size:11px; border-radius:8px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   #taskname { font-size:12px; padding:2px 8px 4px; }
   #search { display:none; }
