@@ -209,6 +209,8 @@
           st.text = !next ? "到达目的地" : (st.action || "继续行驶") + (next.road ? "，进入" + next.road : "");
         });
         route = { pts, cum, steps, total: cum[cum.length - 1], time: result.routes[0].time || 0 };
+        RM.prepareRoute(route);
+        RM.buildScenery(route);
         window.__navRoute = route;
         s = target = 0; off = 0;
         casing.setPath(pts); casing.setMap(map); line.setPath(pts); line.setMap(map); jline.setPath(pts);
@@ -225,16 +227,7 @@
     }
 
     function snap(p) {
-      const { pts, cum } = route;
-      let best = { dist: Infinity, s };
-      for (let i = 0; i < pts.length - 1; i++) {
-        if (cum[i + 1] < s - 60 || cum[i] > s + 400) continue;
-        const b = xy(pts[i + 1], pts[i]), q = xy(p, pts[i]);
-        const k = Math.min(1, Math.max(0, (q[0] * b[0] + q[1] * b[1]) / (b[0] * b[0] + b[1] * b[1] || 1)));
-        const dist = Math.hypot(q[0] - k * b[0], q[1] - k * b[1]);
-        if (dist < best.dist) best = { dist, s: cum[i] + k * (cum[i + 1] - cum[i]) };
-      }
-      return best;
+      return RM.snapToRoute(route, p, s);
     }
 
     function guide() {
@@ -290,6 +283,7 @@
       window.__routeAhead = RM.sampleRoute(route, s, head);
       window.__navHead = head;
       window.__navS = s;
+      window.__navRoute = route;
     }
 
     function frame(now) {
@@ -500,47 +494,137 @@
     const railMat = new THREE.MeshStandardMaterial({ color: 0xd7dde2, roughness: 0.35, metalness: 0.7 });
     const curbMat = new THREE.MeshStandardMaterial({ color: 0xb4b9bd, roughness: 0.9 });
 
-    const SAMPLE_N = 90;
-    function makeRibbon(mat, y) {
+    function makeRibbon(mat) {
       const geo = new THREE.BufferGeometry();
-      const pos = new Float32Array(SAMPLE_N * 2 * 3);
-      const uv = new Float32Array(SAMPLE_N * 2 * 2);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      mesh.userData.n = 0;
+      scene.add(mesh);
+      return mesh;
+    }
+    function ensureRibbon(mesh, n, stride) {
+      if (mesh.userData.n === n && mesh.userData.stride === stride) return;
+      const geo = new THREE.BufferGeometry();
+      const pos = new Float32Array(n * stride * 3);
+      const uv = new Float32Array(n * stride * 2);
       const idx = [];
-      for (let i = 0; i < SAMPLE_N - 1; i++) {
-        const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
-        idx.push(a, b, c, b, d, c);
+      for (let i = 0; i < n - 1; i++) {
+        for (let k = 0; k < stride - 1; k++) {
+          const a = i * stride + k, b = a + 1, c = a + stride, d = c + 1;
+          idx.push(a, b, c, b, d, c);
+        }
+        if (stride > 2) {
+          const a = i * stride + (stride - 1), b = i * stride, c = a + stride, d = b + stride;
+          idx.push(a, b, c, b, d, c);
+        }
       }
       geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
       geo.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
       geo.setIndex(idx);
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.receiveShadow = true;
-      mesh.frustumCulled = false;
-      scene.add(mesh);
-      return mesh;
+      mesh.geometry.dispose();
+      mesh.geometry = geo;
+      mesh.userData.n = n;
+      mesh.userData.stride = stride;
     }
-    const roadMesh = makeRibbon(asphaltMat, 0.01);
-    const walkL = makeRibbon(walkMat, 0.08);
-    const walkR = makeRibbon(walkMat, 0.08);
-    const grassL = makeRibbon(grassMat, -0.02);
-    const grassR = makeRibbon(grassMat, -0.02);
-    const edgeL = makeRibbon(lineMat, 0.03);
-    const edgeR = makeRibbon(lineMat, 0.03);
-    const crossMesh = makeRibbon(asphaltMat, 0.015);
+    const roadMesh = makeRibbon(asphaltMat);
+    const walkL = makeRibbon(walkMat);
+    const walkR = makeRibbon(walkMat);
+    const grassL = makeRibbon(grassMat);
+    const grassR = makeRibbon(grassMat);
+    const crossMesh = makeRibbon(asphaltMat);
     crossMesh.visible = false;
+    const railL = makeRibbon(railMat);
+    const railR = makeRibbon(railMat);
+    const railL2 = makeRibbon(railMat);
+    const railR2 = makeRibbon(railMat);
+    const curbL = makeRibbon(curbMat);
+    const curbR = makeRibbon(curbMat);
 
-    function writeRibbon(mesh, samples, lat0, lat1, y) {
+    function makeLaneTexture() {
+      const canvas = document.createElement("canvas");
+      canvas.width = 256;
+      canvas.height = 256;
+      const g = canvas.getContext("2d");
+      g.clearRect(0, 0, 256, 256);
+      const uOf = (lat) => ((lat + RM.ROAD_HALF) / (RM.ROAD_HALF * 2)) * 256;
+      g.fillStyle = "#e9edee";
+      const band = (lat, half) => {
+        const x0 = uOf(lat - half), x1 = uOf(lat + half);
+        g.fillRect(x0, 0, Math.max(2, x1 - x0), 256);
+      };
+      band(-5.05, 0.11);
+      band(5.05, 0.11);
+      const dashH = 256 * (2.8 / 8);
+      const dashBand = (lat, half) => {
+        const x0 = uOf(lat - half), x1 = uOf(lat + half);
+        g.fillRect(x0, 0, Math.max(2, x1 - x0), dashH);
+      };
+      dashBand(-RM.LANE_LAT, 0.09);
+      dashBand(RM.LANE_LAT, 0.09);
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.wrapS = THREE.ClampToEdgeWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.anisotropy = 8;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.needsUpdate = true;
+      return tex;
+    }
+    const laneMat = new THREE.MeshBasicMaterial({
+      map: makeLaneTexture(),
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const laneMesh = makeRibbon(laneMat);
+    laneMesh.renderOrder = 2;
+
+    function writeRibbon(mesh, samples, lat0, lat1, y, uvMode) {
+      const n = samples.length;
+      ensureRibbon(mesh, n, 2);
       const pos = mesh.geometry.attributes.position.array;
       const uv = mesh.geometry.attributes.uv.array;
-      for (let i = 0; i < SAMPLE_N; i++) {
-        const sample = samples[Math.min(samples.length - 1, i)];
+      for (let i = 0; i < n; i++) {
+        const sample = samples[i];
         const a = RM.offsetPoint(sample, lat0);
         const b = RM.offsetPoint(sample, lat1);
         const o = i * 6;
         pos[o] = a.x; pos[o + 1] = y; pos[o + 2] = a.z;
         pos[o + 3] = b.x; pos[o + 4] = y; pos[o + 5] = b.z;
-        const v = (sample.s || 0) / 18;
-        uv[i * 4] = 0; uv[i * 4 + 1] = v; uv[i * 4 + 2] = 1; uv[i * 4 + 3] = v;
+        const along = sample.s || 0;
+        if (uvMode === "lane") {
+          uv[i * 4] = 0; uv[i * 4 + 1] = along / 8;
+          uv[i * 4 + 2] = 1; uv[i * 4 + 3] = along / 8;
+        } else {
+          const v = along / 18;
+          uv[i * 4] = 0; uv[i * 4 + 1] = v; uv[i * 4 + 2] = 1; uv[i * 4 + 3] = v;
+        }
+      }
+      mesh.geometry.attributes.position.needsUpdate = true;
+      mesh.geometry.attributes.uv.needsUpdate = true;
+      mesh.geometry.computeVertexNormals();
+    }
+
+    function writeProfile(mesh, samples, lat, halfW, y0, y1) {
+      const n = samples.length;
+      ensureRibbon(mesh, n, 4);
+      const pos = mesh.geometry.attributes.position.array;
+      const uv = mesh.geometry.attributes.uv.array;
+      for (let i = 0; i < n; i++) {
+        const sample = samples[i];
+        const centerLat = RM.clampLat(sample, lat);
+        const inner = RM.offsetPoint(sample, centerLat - halfW, false);
+        const outer = RM.offsetPoint(sample, centerLat + halfW, false);
+        const o = i * 12;
+        pos[o] = inner.x; pos[o + 1] = y0; pos[o + 2] = inner.z;
+        pos[o + 3] = outer.x; pos[o + 4] = y0; pos[o + 5] = outer.z;
+        pos[o + 6] = outer.x; pos[o + 7] = y1; pos[o + 8] = outer.z;
+        pos[o + 9] = inner.x; pos[o + 10] = y1; pos[o + 11] = inner.z;
+        const v = (sample.s || 0) / 4;
+        for (let k = 0; k < 4; k++) {
+          uv[i * 8 + k * 2] = k / 3;
+          uv[i * 8 + k * 2 + 1] = v;
+        }
       }
       mesh.geometry.attributes.position.needsUpdate = true;
       mesh.geometry.attributes.uv.needsUpdate = true;
@@ -557,25 +641,7 @@
       }
       return items;
     }
-    const dashes = pool(48, () => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.02, 2.6), lineMat);
-      m.receiveShadow = true;
-      return m;
-    });
-    const rails = pool(80, () => {
-      const g = new THREE.Group();
-      const a = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.32, 3.6), railMat);
-      a.position.y = 0.78; g.add(a);
-      const b = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.18, 3.6), railMat);
-      b.position.y = 0.42; g.add(b);
-      return g;
-    });
-    const curbs = pool(80, () => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.22, 3.6), curbMat);
-      m.userData.baseY = 0.12;
-      return m;
-    });
-    const trees = pool(36, () => {
+    const trees = pool(48, () => {
       const g = new THREE.Group();
       const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 1.6, 8), new THREE.MeshStandardMaterial({ color: 0x5d4230 }));
       trunk.position.y = 0.8; g.add(trunk);
@@ -585,33 +651,68 @@
       });
       return g;
     });
-    const lamps = pool(24, () => {
+    const bushes = pool(48, () => {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.85, 10, 8), new THREE.MeshStandardMaterial({ color: 0x3f7a38, roughness: 0.95 }));
+      m.scale.y = 0.72;
+      m.position.y = 0.55;
+      m.castShadow = true;
+      const g = new THREE.Group();
+      g.add(m);
+      return g;
+    });
+    const lamps = pool(28, () => {
       const g = new THREE.Group();
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.11, 7.2, 8), new THREE.MeshStandardMaterial({ color: 0x5d666e, metalness: 0.6, roughness: 0.45 }));
       pole.position.y = 3.6; g.add(pole);
       return g;
     });
-    const buildings = pool(16, (i) => {
+    const buildings = pool(20, (i) => {
       const m = new THREE.Mesh(new THREE.BoxGeometry(12, 16, 12), new THREE.MeshStandardMaterial({ color: [0xc9bda9, 0xaebfca, 0xd3c4ae, 0x9fb4c2][i % 4], roughness: 0.9 }));
       m.castShadow = true; m.receiveShadow = true;
-      return m;
+      m.position.y = 8;
+      const g = new THREE.Group();
+      g.add(m);
+      return g;
     });
 
-    function place(obj, sample, lat, yawExtra) {
-      const p = RM.offsetPoint(sample, lat);
-      obj.position.set(p.x, obj.userData.baseY || 0, p.z);
-      obj.rotation.y = -sample.hd + (yawExtra || 0);
-      obj.visible = true;
-    }
     function hideAll(list) { list.forEach((o) => { o.visible = false; }); }
 
-    function nearestSample(samples, mileage) {
-      let best = samples[0], bestD = Infinity;
-      for (const sample of samples) {
-        const d = Math.abs(sample.s - mileage);
-        if (d < bestD) { bestD = d; best = sample; }
+    function idleScenery() {
+      if (idleScenery.cache) return idleScenery.cache;
+      const items = [];
+      const push = (kind, s, side, lat, radius, scale) => {
+        items.push({
+          id: kind + ":" + s + ":" + side,
+          kind, s, side, lat, radius, scale, yaw: (s * 0.17 + side) % (Math.PI * 2),
+          heading: 0, idle: true,
+        });
+      };
+      for (let s = 16; s <= 320; s += 16) {
+        push("tree", s, -1, -RM.TREE_LAT, 2.55, 1);
+        push("tree", s, 1, RM.TREE_LAT, 2.55, 1);
+        push("bush", s, -1, -11.3, 0.95, 1);
+        push("bush", s, 1, 11.3, 0.95, 1);
       }
-      return bestD < 3.2 ? best : null;
+      for (let s = 28; s <= 320; s += 28) {
+        push("lamp", s, -1, -10.15, 0.38, 1);
+        push("lamp", s, 1, 10.15, 0.38, 1);
+      }
+      for (let s = 36; s <= 320; s += 36) {
+        push("building", s, -1, -32, 8.55, 1);
+        push("building", s, 1, 32, 8.55, 1);
+      }
+      idleScenery.cache = items;
+      return items;
+    }
+
+    function placeScenery(list, item, pose) {
+      const obj = list.shift();
+      if (!obj) return;
+      obj.position.set(pose.x, 0, pose.z);
+      obj.rotation.y = -pose.hd + (item.kind === "tree" || item.kind === "bush" ? item.yaw : 0);
+      const sc = item.scale || 1;
+      obj.scale.setScalar(sc);
+      obj.visible = true;
     }
 
     async function loadModel(name) {
@@ -668,12 +769,10 @@
 
     loadModel("pine").then(({ mesh, height, minY }) => {
       const k = 7.2 / Math.max(height, 0.2);
-      trees.forEach((slot, i) => {
+      trees.forEach((slot) => {
         const c = mesh.clone();
-        const sc = k * (0.9 + (i % 3) * 0.08);
-        c.scale.setScalar(sc);
-        c.position.set(0, -minY * sc, 0);
-        c.rotation.y = (i * 2.399) % (Math.PI * 2);
+        c.scale.setScalar(k);
+        c.position.set(0, -minY * k, 0);
         slot.clear();
         slot.add(c);
       });
@@ -720,70 +819,58 @@
       resize();
       const samples = currentSamples();
       writeRibbon(roadMesh, samples, -5.5, 5.5, 0.01);
+      writeRibbon(laneMesh, samples, -5.5, 5.5, 0.028, "lane");
       writeRibbon(walkL, samples, -9.2, -5.7, 0.08);
       writeRibbon(walkR, samples, 5.7, 9.2, 0.08);
       writeRibbon(grassL, samples, -22, -9.3, -0.02);
       writeRibbon(grassR, samples, 9.3, 22, -0.02);
-      writeRibbon(edgeL, samples, -5.15, -4.95, 0.03);
-      writeRibbon(edgeR, samples, 4.95, 5.15, 0.03);
+      writeProfile(railL, samples, -RM.RAIL_LAT, 0.06, 0.62, 0.94);
+      writeProfile(railR, samples, RM.RAIL_LAT, 0.06, 0.62, 0.94);
+      writeProfile(railL2, samples, -RM.RAIL_LAT, 0.045, 0.34, 0.5);
+      writeProfile(railR2, samples, RM.RAIL_LAT, 0.045, 0.34, 0.5);
+      writeProfile(curbL, samples, -RM.CURB_LAT, 0.21, 0.02, 0.24);
+      writeProfile(curbR, samples, RM.CURB_LAT, 0.21, 0.02, 0.24);
 
       const marks = RM.turnMarks(samples);
       if (marks.length) {
         const mark = marks[0].sample;
         const cross = [];
-        for (let i = 0; i < SAMPLE_N; i++) {
-          const lat = -18 + (36 * i) / (SAMPLE_N - 1);
+        for (let i = 0; i < samples.length; i++) {
+          const lat = -18 + (36 * i) / (samples.length - 1);
           cross.push({
             s: mark.s,
             x: mark.x + Math.sin(mark.hd) * lat,
             z: mark.z - Math.cos(mark.hd) * lat,
             hd: mark.hd + Math.PI / 2,
+            kappa: 0,
           });
         }
         writeRibbon(crossMesh, cross, -5.5, 5.5, 0.015);
         crossMesh.visible = true;
       } else crossMesh.visible = false;
 
-      hideAll(dashes); hideAll(rails); hideAll(curbs); hideAll(trees); hideAll(lamps); hideAll(buildings);
-      const s0 = samples[0].s;
-      const s1 = samples[samples.length - 1].s;
-      let di = 0, ri = 0, ci = 0, ti = 0, li = 0, bi = 0;
-      for (let mileage = Math.ceil(s0 / 8) * 8; mileage <= s1 && di < dashes.length; mileage += 8) {
-        const sample = nearestSample(samples, mileage);
-        if (!sample) continue;
-        place(dashes[di++], sample, -1.7, 0);
-        if (di < dashes.length) place(dashes[di++], sample, 1.7, 0);
-      }
-      for (let mileage = Math.ceil(s0 / 4) * 4; mileage <= s1; mileage += 4) {
-        const sample = nearestSample(samples, mileage);
-        if (!sample) continue;
-        const nearTurn = marks.some((m) => Math.abs(m.sample.s - mileage) < 12);
-        if (!nearTurn && ri < rails.length) { place(rails[ri++], sample, -6.35, 0); if (ri < rails.length) place(rails[ri++], sample, 6.35, 0); }
-        if (!nearTurn && ci < curbs.length) { place(curbs[ci++], sample, -5.85, 0); if (ci < curbs.length) place(curbs[ci++], sample, 5.85, 0); }
-      }
-      for (let mileage = Math.ceil(s0 / 16) * 16; mileage <= s1; mileage += 16) {
-        const sample = nearestSample(samples, mileage);
-        if (!sample || ti >= trees.length) continue;
-        const left = RM.offsetPoint(sample, -12.8);
-        const right = RM.offsetPoint(sample, 12.8);
-        if (Math.hypot(left.x - camPos.x, left.z - camPos.z) > 7.5) place(trees[ti++], sample, -12.8, 0);
-        if (ti < trees.length && Math.hypot(right.x - camPos.x, right.z - camPos.z) > 7.5) place(trees[ti++], sample, 12.8, 0);
-      }
-      for (let mileage = Math.ceil(s0 / 28) * 28; mileage <= s1 && li < lamps.length; mileage += 28) {
-        const sample = nearestSample(samples, mileage);
-        if (!sample) continue;
-        place(lamps[li++], sample, -7.1, 0);
-        if (li < lamps.length) place(lamps[li++], sample, 7.1, 0);
-      }
-      for (let mileage = Math.ceil(s0 / 36) * 36; mileage <= s1 && bi < buildings.length; mileage += 36) {
-        const sample = nearestSample(samples, mileage);
-        if (!sample) continue;
-        if (sample.d > -8 && sample.d < 28) continue;
-        const leftB = RM.offsetPoint(sample, -32);
-        const rightB = RM.offsetPoint(sample, 32);
-        const clear = (pt) => Math.hypot(pt.x - camPos.x, pt.z - camPos.z) > 26 && !samples.some((road) => Math.hypot(road.x - pt.x, road.z - pt.z) < 10);
-        if (clear(leftB)) place(buildings[bi++], sample, -32, 0);
-        if (bi < buildings.length && clear(rightB)) place(buildings[bi++], sample, 32, 0);
+      hideAll(trees); hideAll(bushes); hideAll(lamps); hideAll(buildings);
+      const route = window.__navRoute;
+      const carS = window.__navS || 0;
+      const carHead = window.__navHead || 0;
+      const scenery = route ? RM.buildScenery(route) : idleScenery();
+      const free = {
+        tree: trees.slice(),
+        bush: bushes.slice(),
+        lamp: lamps.slice(),
+        building: buildings.slice(),
+      };
+      for (const item of scenery) {
+        let pose;
+        if (item.idle) {
+          const d = item.s;
+          if (d < -20 || d > 320) continue;
+          pose = { x: item.lat, z: -d, hd: 0 };
+        } else {
+          if (item.s < carS - 40 || item.s > carS + 320) continue;
+          pose = RM.sceneryPose(item, route, carS, carHead);
+        }
+        placeScenery(free[item.kind], item, pose);
       }
 
       const v = Math.max(window.__navSpeed || 0, 0);
@@ -802,5 +889,16 @@
       }
     }
     requestAnimationFrame(animate);
+    window.__debugDrive = (kind, atS) => {
+      const route = RM.makeTestRoute(kind || "straight");
+      const s = Math.max(0, Math.min(route.total, atS || 0));
+      const head = RM.headingAt(route, s);
+      window.__navRoute = route;
+      window.__navS = s;
+      window.__navHead = head;
+      window.__navSpeed = 8;
+      window.__routeAhead = RM.sampleRoute(route, s, head);
+      return { total: route.total, s, scenery: RM.buildScenery(route).length };
+    };
   }
 })();
