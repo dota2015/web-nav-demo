@@ -17,7 +17,12 @@ def call(method,path,body=None,ct="application/json"):
         except Exception: return {"success":False,"http_status":e.code,"raw":raw[:500]}
 import os
 code=open(os.path.join(os.path.dirname(os.path.abspath(__file__)),"worker.js"),"rb").read()
-metadata={"main_module":"worker.js","compatibility_date":"2026-01-01","bindings":[]}
+_vars={}
+try:
+    _vars=json.load(open("/tmp/amap.json"))
+except Exception:
+    pass
+metadata={"main_module":"worker.js","compatibility_date":"2026-01-01","bindings":[{"type":"plain_text","name":k,"text":v} for k,v in _vars.items()]}
 b="----muse"+uuid.uuid4().hex
 parts=[f"--{b}\r\nContent-Disposition: form-data; name=\"metadata\"\r\nContent-Type: application/json\r\n\r\n{json.dumps(metadata)}\r\n".encode(),
  f"--{b}\r\nContent-Disposition: form-data; name=\"worker.js\"; filename=\"worker.js\"\r\nContent-Type: application/javascript+module\r\n\r\n".encode()+code+b"\r\n",
