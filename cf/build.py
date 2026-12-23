@@ -12,10 +12,12 @@ def read(path):
 
 def inline_page(html):
     css = read(os.path.join(SHARED, "nav.css"))
+    version = read(os.path.join(SHARED, "version.js"))
     road = read(os.path.join(SHARED, "road-math.js"))
     logic = read(os.path.join(SHARED, "nav-logic.js"))
     app = read(os.path.join(SHARED, "nav-app.js"))
     html = html.replace('<link rel="stylesheet" href="/shared/nav.css">', "<style>\n" + css + "\n</style>")
+    html = html.replace('<script src="/shared/version.js"></script>', "<script>\n" + version + "\n</script>")
     html = html.replace('<script src="/shared/road-math.js"></script>', "<script>\n" + road + "\n</script>")
     html = html.replace('<script src="/shared/nav-logic.js"></script>', "<script>\n" + logic + "\n</script>")
     html = html.replace('<script src="/shared/nav-app.js"></script>', "<script>\n" + app + "\n</script>")

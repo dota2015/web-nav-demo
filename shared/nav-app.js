@@ -14,6 +14,14 @@
   const meters = (a, b) => Math.hypot(...xy(b, a));
   const bearing = (a, b) => { const d = xy(b, a); return (Math.atan2(d[0], d[1]) / RAD + 360) % 360; };
   const turnTo = (from, to, k) => from + RM.wrap180(to - from) * k;
+  const setText = (id, value) => {
+    const el = $(id);
+    if (el && el.textContent !== value) el.textContent = value;
+  };
+  const setHtml = (id, value) => {
+    const el = $(id);
+    if (el && el.innerHTML !== value) el.innerHTML = value;
+  };
 
   function toGcj(lng, lat) {
     const x = lng - 105, y = lat - 35, PI = Math.PI;
@@ -88,6 +96,7 @@
     const box = $("junction");
     box.classList.toggle("show", !!show);
     box.setAttribute("aria-hidden", show ? "false" : "true");
+    box.style.display = show ? "" : "none";
   }
 
   if (!KEY || !SECURITY) {
@@ -160,6 +169,8 @@
     let route = null, dest = null, s = 0, target = 0, sim = false, follow = true;
     let off = 0, planning = false, hasFix = false, last = performance.now(), pendingSim = false;
     let joined = false, rerouteState = { fails: 0, nextAt: 0, lastSayAt: 0 };
+    let lastHudAt = 0, lastMapAt = 0, lastJunctionAt = 0, lastMapHead = 0, lastMapPos = null, lastZoom = 0, lastCarAt = 0;
+    let lastGuide = { st: null, left: 0 };
     $("tip").textContent = KEY && SECURITY ? "请选择目的地" : (CFG.error || "未配置高德地图密钥，请设置 AMAP_KEY 与 AMAP_SECURITY_CODE");
 
     function clearRouteView() {
@@ -233,38 +244,48 @@
     function guide() {
       const st = route.steps.find((x) => x.end > s + 1) || route.steps[route.steps.length - 1];
       const left = Math.max(0, st.end - s);
-      $("dist").innerHTML = left > 1000 ? (left / 1000).toFixed(1) + " <small>公里</small>" : Math.round(left / 10) * 10 + " <small>米</small>";
-      $("tip").textContent = st.text;
+      const distHtml = left > 1000 ? (left / 1000).toFixed(1) + " <small>公里</small>" : Math.round(left / 10) * 10 + " <small>米</small>";
+      setHtml("dist", distHtml);
+      setText("tip", st.text);
       const act = st.action || "";
       const deg = /掉头/.test(act) ? 180 : /左后/.test(act) ? -135 : /右后/.test(act) ? 135
         : /左转|向左/.test(act) ? -90 : /右转|向右/.test(act) ? 90
         : /左前方|靠左/.test(act) ? -45 : /右前方|靠右/.test(act) ? 45 : 0;
-      document.querySelector("#arrow svg").style.transform = `rotate(${deg}deg)`;
+      const arrow = document.querySelector("#arrow svg");
+      const arrowTf = `rotate(${deg}deg)`;
+      if (arrow && arrow.style.transform !== arrowTf) arrow.style.transform = arrowTf;
       const remainKm = (route.total - s) / 1000;
       const remainMin = route.time ? Math.max(1, Math.round(route.time * (route.total - s) / route.total / 60)) : 0;
       const arr = new Date(Date.now() + remainMin * 60000);
-      $("eta").textContent = remainMin ? `${remainMin} 分钟 · ${String(arr.getHours()).padStart(2, "0")}:${String(arr.getMinutes()).padStart(2, "0")} 到达` : "导航中";
-      $("sub").textContent = `剩余 ${remainKm.toFixed(1)} 公里`;
+      setText("eta", remainMin ? `${remainMin} 分钟 · ${String(arr.getHours()).padStart(2, "0")}:${String(arr.getMinutes()).padStart(2, "0")} 到达` : "导航中");
+      setText("sub", `剩余 ${remainKm.toFixed(1)} 公里`);
       const pct = route.total ? (s / route.total * 100) : 0;
-      $("statKm").textContent = (s / 1000).toFixed(2);
-      $("statPct").textContent = pct.toFixed(2) + "%";
-      $("roadPct").textContent = pct.toFixed(2) + "%";
-      $("progressFill").style.height = pct + "%";
-      if (st.road) { $("roadName").textContent = st.road; $("taskname").textContent = st.road; }
-      $("remain").innerHTML = `${remainKm.toFixed(2)} 公里 <b>${remainMin ? Math.floor(remainMin / 60) + "小时" + (remainMin % 60) + "分钟" : "--"}</b>`;
-      $("sweepState").textContent = speed > 0.5 ? "清扫中" : "待作业";
+      setText("statKm", (s / 1000).toFixed(2));
+      setText("statPct", pct.toFixed(2) + "%");
+      setText("roadPct", pct.toFixed(2) + "%");
+      const fillH = pct + "%";
+      if ($("progressFill").style.height !== fillH) $("progressFill").style.height = fillH;
+      if (st.road) { setText("roadName", st.road); setText("taskname", st.road); }
+      setHtml("remain", `${remainKm.toFixed(2)} 公里 <b>${remainMin ? Math.floor(remainMin / 60) + "小时" + (remainMin % 60) + "分钟" : "--"}</b>`);
+      setText("sweepState", speed > 0.5 ? "清扫中" : "待作业");
       const showJ = isTurnAction(act) && left < 300 && route.total - s > 30;
       setJunctionVisible(showJ);
-      if (showJ) {
+      const nowMs = performance.now();
+      if (showJ && nowMs - lastJunctionAt >= 180) {
         try { jmap.resize(); } catch (e) {}
         const turn = RM.pointAt(route, st.end);
         jmap.setCenter(turn, true);
         jmap.setRotation(ROT_SIGN * head, true);
         jcar.setPosition(pos);
         jcar.setAngle(0);
-        $("jlabel").textContent = `${Math.round(left)} 米后 ${st.text}`;
-        if (follow && left < 120) map.setZoom(18.5);
-      } else if (follow) map.setZoom(17.5);
+        setText("jlabel", `${Math.round(left)} 米后 ${st.text}`);
+        lastJunctionAt = nowMs;
+      }
+      const wantZoom = follow ? (showJ && left < 120 ? 18.5 : 17.5) : lastZoom;
+      if (follow && wantZoom !== lastZoom) {
+        map.setZoom(wantZoom);
+        lastZoom = wantZoom;
+      }
       for (const m of [500, 200, 40]) {
         if (left > m || st.said[m]) continue;
         st.said[m] = true;
@@ -278,9 +299,9 @@
     function publishRoute() {
       if (!route) {
         window.__routeAhead = null;
+        window.__navRoute = null;
         return;
       }
-      window.__routeAhead = RM.sampleRoute(route, s, head);
       window.__navHead = head;
       window.__navS = s;
       window.__navRoute = route;
@@ -293,16 +314,21 @@
     }
     function frameBody(dt) {
       if (route) {
+        const nowMs = performance.now();
+        const hudDue = nowMs - lastHudAt >= 100;
         if (sim) {
-          const { st, left } = guide();
+          if (hudDue || !lastGuide.st) lastGuide = guide();
+          const st = lastGuide.st || route.steps[0];
+          const left = Math.max(0, (st.end || 0) - s);
           const want = left < 60 && isTurnAction(st.action) ? 5 : 16;
           speed += Math.max(-4 * dt, Math.min(2.5 * dt, want - speed));
           s = target = Math.min(route.total, s + speed * dt);
         } else if (hasFix) {
           target = Math.min(route.total, target + speed * dt);
           s += (target - s) * Math.min(1, dt * 3);
-          guide();
+          if (hudDue || !lastGuide.st) lastGuide = guide();
         }
+        if (hudDue) lastHudAt = nowMs;
         if (sim || (hasFix && joined && off === 0)) {
           pos = RM.pointAt(route, s);
           const want = RM.headingAt(route, s);
@@ -320,14 +346,25 @@
       } else {
         window.__routeAhead = null;
       }
-      car.setPosition(pos);
-      if (follow) {
-        map.setRotation(ROT_SIGN * head, true);
-        map.setCenter(pos, true);
+      const nowMs = performance.now();
+      if (nowMs - lastCarAt >= 80) {
+        car.setPosition(pos);
+        car.setAngle(follow ? 0 : head - ROT_SIGN * map.getRotation());
+        lastCarAt = nowMs;
       }
-      car.setAngle(follow ? 0 : head - ROT_SIGN * map.getRotation());
+      if (follow) {
+        const moved = !lastMapPos || meters(lastMapPos, pos) >= 0.6;
+        const turned = Math.abs(RM.wrap180(head - lastMapHead)) >= 0.8;
+        if ((nowMs - lastMapAt >= 180 && (moved || turned)) || nowMs - lastMapAt >= 320) {
+          map.setRotation(ROT_SIGN * head, true);
+          map.setCenter(pos, true);
+          lastMapAt = nowMs;
+          lastMapHead = head;
+          lastMapPos = pos;
+        }
+      }
       const shown = route || sim ? speed : 0;
-      $("speed").textContent = Math.round(shown * 3.6);
+      setText("speed", String(Math.round(shown * 3.6)));
       window.__navSpeed = shown;
       window.__navHead = head;
     }
@@ -451,14 +488,17 @@
     let renderer;
     try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true }); }
     catch (e) { canvas.remove(); return; }
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.02;
 
     const scene = new THREE.Scene();
+    const world = new THREE.Group();
+    world.matrixAutoUpdate = false;
+    scene.add(world);
     const skyGeo = new THREE.SphereGeometry(420, 24, 14);
     const skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false,
@@ -472,7 +512,7 @@
     scene.add(new THREE.HemisphereLight(0xd8ecff, 0x54604c, 0.85));
     const sun = new THREE.DirectionalLight(0xffd9a8, 2.6);
     sun.position.set(-42, 26, -60); sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.mapSize.set(1024, 1024);
     Object.assign(sun.shadow.camera, { left: -30, right: 30, top: 34, bottom: -30, near: 5, far: 150 });
     sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
     scene.add(sun);
@@ -498,9 +538,9 @@
       const geo = new THREE.BufferGeometry();
       const mesh = new THREE.Mesh(geo, mat);
       mesh.receiveShadow = true;
-      mesh.frustumCulled = false;
+      mesh.frustumCulled = true;
       mesh.userData.n = 0;
-      scene.add(mesh);
+      world.add(mesh);
       return mesh;
     }
     function ensureRibbon(mesh, n, stride) {
@@ -526,6 +566,7 @@
       mesh.geometry = geo;
       mesh.userData.n = n;
       mesh.userData.stride = stride;
+      mesh.userData.normalsReady = false;
     }
     const roadMesh = makeRibbon(asphaltMat);
     const walkL = makeRibbon(walkMat);
@@ -533,7 +574,10 @@
     const grassL = makeRibbon(grassMat);
     const grassR = makeRibbon(grassMat);
     const crossMesh = makeRibbon(asphaltMat);
+    world.remove(crossMesh);
+    scene.add(crossMesh);
     crossMesh.visible = false;
+    crossMesh.frustumCulled = false;
     const railL = makeRibbon(railMat);
     const railR = makeRibbon(railMat);
     const railL2 = makeRibbon(railMat);
@@ -602,7 +646,13 @@
       }
       mesh.geometry.attributes.position.needsUpdate = true;
       mesh.geometry.attributes.uv.needsUpdate = true;
-      mesh.geometry.computeVertexNormals();
+      if (!mesh.userData.normalsReady || mesh.userData.n !== n) {
+        mesh.geometry.computeVertexNormals();
+        mesh.userData.normalsReady = true;
+      } else {
+        mesh.geometry.attributes.normal.needsUpdate = true;
+      }
+      mesh.geometry.computeBoundingSphere();
     }
 
     function writeProfile(mesh, samples, lat, halfW, y0, y1) {
@@ -628,54 +678,25 @@
       }
       mesh.geometry.attributes.position.needsUpdate = true;
       mesh.geometry.attributes.uv.needsUpdate = true;
-      mesh.geometry.computeVertexNormals();
-    }
-
-    function pool(count, factory) {
-      const items = [];
-      for (let i = 0; i < count; i++) {
-        const obj = factory(i);
-        obj.visible = false;
-        scene.add(obj);
-        items.push(obj);
+      if (!mesh.userData.normalsReady || mesh.userData.n !== n) {
+        mesh.geometry.computeVertexNormals();
+        mesh.userData.normalsReady = true;
+      } else {
+        mesh.geometry.attributes.normal.needsUpdate = true;
       }
-      return items;
+      mesh.geometry.computeBoundingSphere();
     }
-    const trees = pool(48, () => {
-      const g = new THREE.Group();
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 1.6, 8), new THREE.MeshStandardMaterial({ color: 0x5d4230 }));
-      trunk.position.y = 0.8; g.add(trunk);
-      [[2.0, 2.6], [1.55, 4.1], [1.05, 5.5]].forEach((pair, i) => {
-        const cone = new THREE.Mesh(new THREE.ConeGeometry(pair[0], 3.0, 16), new THREE.MeshStandardMaterial({ color: [0x3e7a3c, 0x4c8a44, 0x356e35][i] }));
-        cone.position.y = pair[1]; cone.castShadow = true; g.add(cone);
-      });
-      return g;
-    });
-    const bushes = pool(48, () => {
-      const m = new THREE.Mesh(new THREE.SphereGeometry(0.85, 10, 8), new THREE.MeshStandardMaterial({ color: 0x3f7a38, roughness: 0.95 }));
-      m.scale.y = 0.72;
-      m.position.y = 0.55;
-      m.castShadow = true;
-      const g = new THREE.Group();
-      g.add(m);
-      return g;
-    });
-    const lamps = pool(28, () => {
-      const g = new THREE.Group();
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.11, 7.2, 8), new THREE.MeshStandardMaterial({ color: 0x5d666e, metalness: 0.6, roughness: 0.45 }));
-      pole.position.y = 3.6; g.add(pole);
-      return g;
-    });
-    const buildings = pool(20, (i) => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(12, 16, 12), new THREE.MeshStandardMaterial({ color: [0xc9bda9, 0xaebfca, 0xd3c4ae, 0x9fb4c2][i % 4], roughness: 0.9 }));
-      m.castShadow = true; m.receiveShadow = true;
-      m.position.y = 8;
-      const g = new THREE.Group();
-      g.add(m);
-      return g;
-    });
 
-    function hideAll(list) { list.forEach((o) => { o.visible = false; }); }
+    const dummy = new THREE.Object3D();
+    const sceneryRoot = new THREE.Group();
+    world.add(sceneryRoot);
+    let pineAsset = null;
+    let builtRoute = undefined;
+    let worldReady = false;
+    let sceneryS = -999;
+    let ribbonS = -999;
+    let ribbonHead = 999;
+    let sceneryMeshes = [];
 
     function idleScenery() {
       if (idleScenery.cache) return idleScenery.cache;
@@ -684,7 +705,7 @@
         items.push({
           id: kind + ":" + s + ":" + side,
           kind, s, side, lat, radius, scale, yaw: (s * 0.17 + side) % (Math.PI * 2),
-          heading: 0, idle: true,
+          heading: 0, east: lat, north: s, idle: true,
         });
       };
       for (let s = 16; s <= 320; s += 16) {
@@ -705,14 +726,154 @@
       return items;
     }
 
-    function placeScenery(list, item, pose) {
-      const obj = list.shift();
-      if (!obj) return;
-      obj.position.set(pose.x, 0, pose.z);
-      obj.rotation.y = -pose.hd + (item.kind === "tree" || item.kind === "bush" ? item.yaw : 0);
-      const sc = item.scale || 1;
-      obj.scale.setScalar(sc);
-      obj.visible = true;
+    function clearSceneryMeshes() {
+      for (const mesh of sceneryMeshes) {
+        sceneryRoot.remove(mesh);
+        if (mesh.geometry && mesh.userData.ownGeo) mesh.geometry.dispose();
+      }
+      sceneryMeshes = [];
+    }
+
+    function addInstances(geo, mat, items, y, extraYaw, chunkSize) {
+      if (!items.length) return;
+      const chunks = new Map();
+      for (const item of items) {
+        const key = chunkSize ? Math.floor((item.s || 0) / chunkSize) : 0;
+        if (!chunks.has(key)) chunks.set(key, []);
+        chunks.get(key).push(item);
+      }
+      for (const group of chunks.values()) {
+        const mesh = new THREE.InstancedMesh(geo, mat, group.length);
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+        mesh.frustumCulled = true;
+        for (let i = 0; i < group.length; i++) {
+          const item = group[i];
+          dummy.position.set(item.east, y, -item.north);
+          dummy.rotation.set(0, -(item.heading || 0) * RAD + (extraYaw ? item.yaw || 0 : 0), 0);
+          dummy.scale.setScalar(item.scale || 1);
+          dummy.updateMatrix();
+          mesh.setMatrixAt(i, dummy.matrix);
+        }
+        mesh.instanceMatrix.needsUpdate = true;
+        mesh.computeBoundingSphere();
+        sceneryRoot.add(mesh);
+        sceneryMeshes.push(mesh);
+      }
+    }
+
+    function rebuildScenery(route, carS) {
+      clearSceneryMeshes();
+      sceneryS = carS || 0;
+      const raw = route ? RM.buildScenery(route) : idleScenery();
+      const items = route
+        ? raw.filter((item) => item.s >= sceneryS - 48 && item.s <= sceneryS + 340)
+        : raw;
+      const trees = items.filter((item) => item.kind === "tree");
+      const bushes = items.filter((item) => item.kind === "bush");
+      const lamps = items.filter((item) => item.kind === "lamp");
+      const buildings = items.filter((item) => item.kind === "building");
+      const lodS = route ? sceneryS : 0;
+      const nearTrees = trees.filter((item) => item.s <= lodS + 96);
+      const farTrees = trees.filter((item) => item.s > lodS + 96);
+      if (pineAsset) addInstances(pineAsset.geo, pineAsset.mat, nearTrees, 0, true, 48);
+      const coneTrees = pineAsset ? farTrees : trees;
+      if (coneTrees.length) {
+        const trunkGeo = new THREE.CylinderGeometry(0.14, 0.22, 1.6, 6);
+        trunkGeo.translate(0, 0.8, 0);
+        addInstances(trunkGeo, new THREE.MeshStandardMaterial({ color: 0x5d4230 }), coneTrees, 0, true);
+        sceneryMeshes[sceneryMeshes.length - 1].userData.ownGeo = true;
+        [[2.0, 2.6, 0x3e7a3c], [1.55, 4.1, 0x4c8a44], [1.05, 5.5, 0x356e35]].forEach((spec) => {
+          const cone = new THREE.ConeGeometry(spec[0], 3.0, 8);
+          cone.translate(0, spec[1], 0);
+          addInstances(cone, new THREE.MeshStandardMaterial({ color: spec[2] }), coneTrees, 0, true);
+          sceneryMeshes[sceneryMeshes.length - 1].userData.ownGeo = true;
+        });
+      }
+      if (bushes.length) {
+        const bushGeo = new THREE.SphereGeometry(0.85, 8, 6);
+        bushGeo.scale(1, 0.72, 1);
+        addInstances(bushGeo, new THREE.MeshStandardMaterial({ color: 0x3f7a38, roughness: 0.95 }), bushes, 0.55, true);
+        sceneryMeshes[sceneryMeshes.length - 1].userData.ownGeo = true;
+      }
+      if (lamps.length) {
+        const lampGeo = new THREE.CylinderGeometry(0.07, 0.11, 7.2, 6);
+        lampGeo.translate(0, 3.6, 0);
+        addInstances(lampGeo, new THREE.MeshStandardMaterial({ color: 0x5d666e, metalness: 0.6, roughness: 0.45 }), lamps, 0, false);
+        sceneryMeshes[sceneryMeshes.length - 1].userData.ownGeo = true;
+      }
+      const bldgGeo = new THREE.BoxGeometry(12, 16, 12);
+      const bldgMesh = buildings.length ? new THREE.InstancedMesh(bldgGeo, new THREE.MeshStandardMaterial({ color: 0xc9bda9, roughness: 0.9 }), buildings.length) : null;
+      if (bldgMesh) {
+        bldgMesh.userData.ownGeo = true;
+        bldgMesh.castShadow = false;
+        bldgMesh.receiveShadow = true;
+        const colors = [0xc9bda9, 0xaebfca, 0xd3c4ae, 0x9fb4c2];
+        for (let i = 0; i < buildings.length; i++) {
+          const item = buildings[i];
+          dummy.position.set(item.east, 8, -item.north);
+          dummy.rotation.set(0, -(item.heading || 0) * RAD, 0);
+          dummy.scale.setScalar(item.scale || 1);
+          dummy.updateMatrix();
+          bldgMesh.setMatrixAt(i, dummy.matrix);
+          bldgMesh.setColorAt(i, new THREE.Color(colors[i % 4]));
+        }
+        bldgMesh.instanceMatrix.needsUpdate = true;
+        if (bldgMesh.instanceColor) bldgMesh.instanceColor.needsUpdate = true;
+        bldgMesh.computeBoundingSphere();
+        sceneryRoot.add(bldgMesh);
+        sceneryMeshes.push(bldgMesh);
+      }
+    }
+
+    function writeRouteRibbons(samples) {
+      writeRibbon(roadMesh, samples, -5.5, 5.5, 0.01);
+      writeRibbon(laneMesh, samples, -5.5, 5.5, 0.028, "lane");
+      writeRibbon(walkL, samples, -9.2, -5.7, 0.08);
+      writeRibbon(walkR, samples, 5.7, 9.2, 0.08);
+      writeRibbon(grassL, samples, -22, -9.3, -0.02);
+      writeRibbon(grassR, samples, 9.3, 22, -0.02);
+      writeProfile(railL, samples, -RM.RAIL_LAT, 0.06, 0.62, 0.94);
+      writeProfile(railR, samples, RM.RAIL_LAT, 0.06, 0.62, 0.94);
+      writeProfile(railL2, samples, -RM.RAIL_LAT, 0.045, 0.34, 0.5);
+      writeProfile(railR2, samples, RM.RAIL_LAT, 0.045, 0.34, 0.5);
+      writeProfile(curbL, samples, -RM.CURB_LAT, 0.21, 0.02, 0.24);
+      writeProfile(curbR, samples, RM.CURB_LAT, 0.21, 0.02, 0.24);
+    }
+
+    function applyWorldPose(route, carS, carHead) {
+      if (!route) {
+        world.matrix.identity();
+        world.matrixWorldNeedsUpdate = true;
+        return;
+      }
+      const pose = RM.carWorldPose(route, carS, carHead);
+      const H = carHead * RAD;
+      const c = Math.cos(H), sn = Math.sin(H);
+      const e = pose.east, n = pose.north;
+      const tx = -(e * c - n * sn);
+      const tz = e * sn + n * c;
+      world.matrix.set(
+        c, 0, sn, tx,
+        0, 1, 0, 0,
+        -sn, 0, c, tz,
+        0, 0, 0, 1
+      );
+      world.matrixWorldNeedsUpdate = true;
+    }
+
+    function rebuildRibbons(route, carS) {
+      const samples = route ? RM.worldSamples(route, carS - 36, carS + 320) : RM.straightSamples();
+      writeRouteRibbons(samples);
+      ribbonS = carS || 0;
+    }
+
+    function rebuildWorld(route, carS, carHead) {
+      rebuildRibbons(route, carS || 0);
+      rebuildScenery(route, carS || 0);
+      builtRoute = route;
+      ribbonHead = carHead || 0;
+      worldReady = true;
     }
 
     async function loadModel(name) {
@@ -769,13 +930,11 @@
 
     loadModel("pine").then(({ mesh, height, minY }) => {
       const k = 7.2 / Math.max(height, 0.2);
-      trees.forEach((slot) => {
-        const c = mesh.clone();
-        c.scale.setScalar(k);
-        c.position.set(0, -minY * k, 0);
-        slot.clear();
-        slot.add(c);
-      });
+      const geo = mesh.geometry.clone();
+      geo.scale(k, k, k);
+      geo.translate(0, -minY * k, 0);
+      pineAsset = { geo, mat: mesh.material };
+      worldReady = false;
     }).catch(() => {});
 
     try {
@@ -806,10 +965,35 @@
       }
     }
 
-    function currentSamples() {
-      const samples = window.__routeAhead;
-      if (samples && samples.length) return samples;
-      return RM.straightSamples();
+    let lastCrossS = -999, lastCrossHead = 999;
+    function updateCross(route, carS, carHead) {
+      if (!route) {
+        crossMesh.visible = false;
+        return;
+      }
+      if (Math.abs(carS - lastCrossS) < 1.5 && Math.abs(RM.wrap180(carHead - lastCrossHead)) < 1.2) return;
+      lastCrossS = carS;
+      lastCrossHead = carHead;
+      const samples = RM.sampleRoute(route, carS, carHead);
+      const marks = RM.turnMarks(samples);
+      if (!marks.length) {
+        crossMesh.visible = false;
+        return;
+      }
+      const mark = marks[0].sample;
+      const cross = [];
+      for (let i = 0; i < samples.length; i++) {
+        const lat = -18 + (36 * i) / (samples.length - 1);
+        cross.push({
+          s: mark.s,
+          x: mark.x + Math.sin(mark.hd) * lat,
+          z: mark.z - Math.cos(mark.hd) * lat,
+          hd: mark.hd + Math.PI / 2,
+          kappa: 0,
+        });
+      }
+      writeRibbon(crossMesh, cross, -5.5, 5.5, 0.015);
+      crossMesh.visible = true;
     }
 
     function animate(now) {
@@ -817,61 +1001,19 @@
       try {
       const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
       resize();
-      const samples = currentSamples();
-      writeRibbon(roadMesh, samples, -5.5, 5.5, 0.01);
-      writeRibbon(laneMesh, samples, -5.5, 5.5, 0.028, "lane");
-      writeRibbon(walkL, samples, -9.2, -5.7, 0.08);
-      writeRibbon(walkR, samples, 5.7, 9.2, 0.08);
-      writeRibbon(grassL, samples, -22, -9.3, -0.02);
-      writeRibbon(grassR, samples, 9.3, 22, -0.02);
-      writeProfile(railL, samples, -RM.RAIL_LAT, 0.06, 0.62, 0.94);
-      writeProfile(railR, samples, RM.RAIL_LAT, 0.06, 0.62, 0.94);
-      writeProfile(railL2, samples, -RM.RAIL_LAT, 0.045, 0.34, 0.5);
-      writeProfile(railR2, samples, RM.RAIL_LAT, 0.045, 0.34, 0.5);
-      writeProfile(curbL, samples, -RM.CURB_LAT, 0.21, 0.02, 0.24);
-      writeProfile(curbR, samples, RM.CURB_LAT, 0.21, 0.02, 0.24);
-
-      const marks = RM.turnMarks(samples);
-      if (marks.length) {
-        const mark = marks[0].sample;
-        const cross = [];
-        for (let i = 0; i < samples.length; i++) {
-          const lat = -18 + (36 * i) / (samples.length - 1);
-          cross.push({
-            s: mark.s,
-            x: mark.x + Math.sin(mark.hd) * lat,
-            z: mark.z - Math.cos(mark.hd) * lat,
-            hd: mark.hd + Math.PI / 2,
-            kappa: 0,
-          });
-        }
-        writeRibbon(crossMesh, cross, -5.5, 5.5, 0.015);
-        crossMesh.visible = true;
-      } else crossMesh.visible = false;
-
-      hideAll(trees); hideAll(bushes); hideAll(lamps); hideAll(buildings);
       const route = window.__navRoute;
       const carS = window.__navS || 0;
       const carHead = window.__navHead || 0;
-      const scenery = route ? RM.buildScenery(route) : idleScenery();
-      const free = {
-        tree: trees.slice(),
-        bush: bushes.slice(),
-        lamp: lamps.slice(),
-        building: buildings.slice(),
-      };
-      for (const item of scenery) {
-        let pose;
-        if (item.idle) {
-          const d = item.s;
-          if (d < -20 || d > 320) continue;
-          pose = { x: item.lat, z: -d, hd: 0 };
-        } else {
-          if (item.s < carS - 40 || item.s > carS + 320) continue;
-          pose = RM.sceneryPose(item, route, carS, carHead);
+      if (!worldReady || route !== builtRoute) rebuildWorld(route, carS, carHead);
+      else {
+        if (route && (Math.abs(carS - ribbonS) > 2 || Math.abs(RM.wrap180(carHead - ribbonHead)) > 1.4)) {
+          rebuildRibbons(route, carS);
+          ribbonHead = carHead;
         }
-        placeScenery(free[item.kind], item, pose);
+        if (route && Math.abs(carS - sceneryS) > 28) rebuildScenery(route, carS);
       }
+      applyWorldPose(route, carS, carHead);
+      updateCross(route, carS, carHead);
 
       const v = Math.max(window.__navSpeed || 0, 0);
       brushes.forEach((b, i) => { b.rotation.y += (v > 0.3 ? 10.5 : 0) * dt * (i ? 1 : -1); });
@@ -897,7 +1039,7 @@
       window.__navS = s;
       window.__navHead = head;
       window.__navSpeed = 8;
-      window.__routeAhead = RM.sampleRoute(route, s, head);
+      window.__routeAhead = null;
       return { total: route.total, s, scenery: RM.buildScenery(route).length };
     };
   }
