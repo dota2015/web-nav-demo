@@ -21,6 +21,7 @@ Linux 车机导航 demo：高德 JS API 2.0 导航（左栏地图/引导/路口�
 ```bash
 node tests/test_gec.mjs
 node tests/test_road.mjs
+node tests/test_road_geometry.mjs
 node tests/test_nav_logic.mjs
 node tests/test_secrets.mjs
 python3 cf/build.py
