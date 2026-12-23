@@ -66,12 +66,26 @@ button { font:inherit; min-height:56px; padding:0 20px; border:0; border-radius:
 button:disabled { opacity:.4; }
 .carpulse { animation:pulse 1.6s infinite; }
 @keyframes pulse { 0%{opacity:.55} 50%{opacity:.12} 100%{opacity:.55} }
-#junction { left:auto; right:16px; top:300px; bottom:auto; width:280px; height:220px; overflow:hidden; display:none; }
+#carHud {
+  position:absolute;
+  left:50%;
+  top:50%;
+  width:64px;
+  height:64px;
+  margin:-32px 0 0 -32px;
+  z-index:120;
+  pointer-events:none;
+  display:none;
+}
+#carHud.show { display:block; }
+#junction { left:auto; right:16px; top:300px; bottom:auto; width:280px; height:220px; overflow:hidden; display:none; background:#0d1a24; }
 #junction.show { display:block; }
-#junction, #junction * { visibility:hidden !important; pointer-events:none; }
-#junction.show, #junction.show * { visibility:visible !important; pointer-events:auto; }
 #junction .jlabel { position:absolute; z-index:5; left:0; right:0; top:0; padding:8px 14px; background:rgba(13,24,36,.88); font-size:16px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-#jmap { position:absolute; inset:0; }
+#jmap, #jcanvas { position:absolute; inset:0; width:100%; height:100%; }
+#jcanvas { z-index:1; display:block; }
+#jmap { z-index:2; }
+#junction:not(.amap-ok) #jmap { opacity:0; pointer-events:none; }
+#junction.amap-ok #jcanvas { visibility:hidden; }
 #rotateHint { display:none; }
 
 @media (max-width:900px){
@@ -117,8 +131,10 @@ button:disabled { opacity:.4; }
   #roadbar b { margin-left:8px; }
   #toolbar { left:6px; right:6px; bottom:6px; gap:4px; flex-wrap:nowrap; }
   #toolbar button { flex:1 1 0; min-width:0; min-height:30px; padding:0 2px; font-size:11px; border-radius:8px; white-space:nowrap; }
+  #carHud { width:44px; height:44px; margin:-22px 0 0 -22px; }
+  #carHud svg { width:44px; height:44px; }
   #junction { right:6px; top:auto; bottom:42px; width:168px; height:118px; border-radius:10px; }
-  #junction .jlabel { padding:4px 8px; font-size:10px; line-height:1.25; white-space:normal; }
+  #junction .jlabel { padding:4px 8px; font-size:10px; line-height:1.25; white-space:nowrap; }
 }
 
 @media (orientation: landscape) and (max-height: 380px) {
