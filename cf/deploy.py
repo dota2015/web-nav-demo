@@ -15,7 +15,8 @@ def call(method,path,body=None,ct="application/json"):
         raw=e.read().decode("utf-8","replace")
         try: return json.loads(raw)
         except Exception: return {"success":False,"http_status":e.code,"raw":raw[:500]}
-code=open("/home/hatch/workspace/gps-nav-demo/cf/worker.js","rb").read()
+import os
+code=open(os.path.join(os.path.dirname(os.path.abspath(__file__)),"worker.js"),"rb").read()
 metadata={"main_module":"worker.js","compatibility_date":"2026-01-01","bindings":[]}
 b="----muse"+uuid.uuid4().hex
 parts=[f"--{b}\r\nContent-Disposition: form-data; name=\"metadata\"\r\nContent-Type: application/json\r\n\r\n{json.dumps(metadata)}\r\n".encode(),
