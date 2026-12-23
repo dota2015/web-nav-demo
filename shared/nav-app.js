@@ -1,11 +1,14 @@
 (function () {
-  const CFG = window.NAV_CONFIG || { locate: "geolocation" };
-  const KEY = "f9f944533f834a595cb7987d8595cfcd";
-  window._AMapSecurityConfig = { securityJsCode: "3b94ea4f29ad24671adfb57a5e95f0bd" };
+  const INJECTED = window.__NAV_CONFIG__ || {};
+  const CFG = Object.assign({ locate: "geolocation" }, window.NAV_CONFIG || {}, INJECTED);
+  const KEY = CFG.amapKey || "";
+  const SECURITY = CFG.amapSecurityCode || "";
+  if (SECURITY) window._AMapSecurityConfig = { securityJsCode: SECURITY };
   const ROT_SIGN = -1;
   const $ = (id) => document.getElementById(id);
   const RAD = Math.PI / 180;
   const RM = window.RoadMath;
+  const NL = window.NavLogic;
 
   const xy = (p, o) => [(p[0] - o[0]) * RAD * 6378137 * Math.cos(o[1] * RAD), (p[1] - o[1]) * RAD * 6378137];
   const meters = (a, b) => Math.hypot(...xy(b, a));
@@ -87,19 +90,23 @@
     box.setAttribute("aria-hidden", show ? "false" : "true");
   }
 
-  const script = document.createElement("script");
-  script.src = "https://webapi.amap.com/maps?v=2.0&key=" + KEY + "&plugin=AMap.Driving,AMap.AutoComplete,AMap.PlaceSearch";
-  script.onload = () => {
-    let tries = 0;
-    const wait = () => {
-      if (window.AMap && AMap.Map && AMap.Driving) start();
-      else if (++tries < 100) setTimeout(wait, 100);
-      else $("tip").textContent = "地图加载失败，请刷新重试";
+  if (!KEY || !SECURITY) {
+    $("tip").textContent = CFG.error || "未配置高德地图密钥，请设置 AMAP_KEY 与 AMAP_SECURITY_CODE";
+  } else {
+    const script = document.createElement("script");
+    script.src = "https://webapi.amap.com/maps?v=2.0&key=" + encodeURIComponent(KEY) + "&plugin=AMap.Driving,AMap.AutoComplete,AMap.PlaceSearch";
+    script.onload = () => {
+      let tries = 0;
+      const wait = () => {
+        if (window.AMap && AMap.Map && AMap.Driving) start();
+        else if (++tries < 100) setTimeout(wait, 100);
+        else $("tip").textContent = "地图加载失败，请刷新重试";
+      };
+      wait();
     };
-    wait();
-  };
-  script.onerror = () => { $("tip").textContent = "地图加载失败，请检查网络"; };
-  document.head.appendChild(script);
+    script.onerror = () => { $("tip").textContent = "地图加载失败，请检查网络"; };
+    document.head.appendChild(script);
+  }
 
   function start() {
     const map = new AMap.Map("map", {
@@ -122,6 +129,24 @@
     });
     jline.setMap(jmap); jcar.setMap(jmap);
     setJunctionVisible(false);
+    const syncMaps = () => {
+      try { map.resize(); } catch (e) {}
+      try { jmap.resize(); } catch (e) {}
+    };
+    const onViewportChange = () => {
+      requestAnimationFrame(() => {
+        syncMaps();
+        setTimeout(syncMaps, 80);
+        setTimeout(syncMaps, 240);
+      });
+    };
+    window.addEventListener("resize", onViewportChange);
+    window.addEventListener("orientationchange", onViewportChange);
+    if (window.visualViewport) visualViewport.addEventListener("resize", onViewportChange);
+    const portraitMq = window.matchMedia("(orientation: portrait) and (max-width: 900px)");
+    if (portraitMq.addEventListener) portraitMq.addEventListener("change", onViewportChange);
+    else if (portraitMq.addListener) portraitMq.addListener(onViewportChange);
+    onViewportChange();
     const car = new AMap.Marker({
       position: map.getCenter(), anchor: "center", zIndex: 300,
       content: '<svg width="64" height="64" viewBox="0 0 64 64"><circle class="carpulse" cx="32" cy="32" r="26" fill="#2f7bff"/><circle cx="32" cy="32" r="17" fill="#fff"/><path d="M32 17 L43 45 L32 38 L21 45 Z" fill="#1677ff"/></svg>',
@@ -134,10 +159,13 @@
     let pos = [116.397428, 39.90923], head = 0, speed = 0;
     let route = null, dest = null, s = 0, target = 0, sim = false, follow = true;
     let off = 0, planning = false, hasFix = false, last = performance.now(), pendingSim = false;
-    $("tip").textContent = "请选择目的地";
+    let joined = false, rerouteState = { fails: 0, nextAt: 0, lastSayAt: 0 };
+    $("tip").textContent = KEY && SECURITY ? "请选择目的地" : (CFG.error || "未配置高德地图密钥，请设置 AMAP_KEY 与 AMAP_SECURITY_CODE");
 
     function clearRouteView() {
       route = null;
+      joined = false;
+      off = 0;
       window.__routeAhead = null;
       window.__navRoute = null;
       setJunctionVisible(false);
@@ -145,6 +173,7 @@
 
     function plan(to, rerouting) {
       if (planning) return;
+      if (rerouting && NL && !NL.canAttemptReroute(Date.now(), rerouteState)) return;
       planning = true; dest = to;
       driving.search(pos, to, (status, result) => {
         planning = false;
@@ -156,10 +185,14 @@
             return;
           }
           pendingSim = false;
-          $("tip").textContent = "路线规划失败" + (result && result.info ? "：" + result.info : "");
+          if (rerouting && NL) rerouteState = NL.noteRerouteFailure(Date.now(), rerouteState);
+          $("tip").textContent = (rerouting ? "偏航重规划失败，稍后重试" : "路线规划失败") + (result && result.info ? "：" + result.info : "");
           return;
         }
         plan.retried = false;
+        if (rerouting && NL) rerouteState = NL.noteRerouteSuccess(rerouteState);
+        joined = false;
+        off = 0;
         const pts = [], cum = [], steps = [];
         for (const st of result.routes[0].steps) {
           for (const p of st.path) {
@@ -181,7 +214,13 @@
         casing.setPath(pts); casing.setMap(map); line.setPath(pts); line.setMap(map); jline.setPath(pts);
         follow = true;
         if (pendingSim) { pendingSim = false; sim = true; speed = 0; $("sim").textContent = "停止模拟"; say("开始模拟导航"); }
-        say(rerouting ? "您已偏航，已为您重新规划路线" : `路线规划完成，全程${(route.total / 1000).toFixed(1)}公里`);
+        if (rerouting) {
+          const now = Date.now();
+          if (!NL || NL.shouldAnnounceReroute(now, rerouteState.lastSayAt)) {
+            say("您已偏航，已为您重新规划路线");
+            rerouteState.lastSayAt = now;
+          }
+        } else say(`路线规划完成，全程${(route.total / 1000).toFixed(1)}公里`);
       });
     }
 
@@ -224,6 +263,7 @@
       const showJ = isTurnAction(act) && left < 300 && route.total - s > 30;
       setJunctionVisible(showJ);
       if (showJ) {
+        try { jmap.resize(); } catch (e) {}
         const turn = RM.pointAt(route, st.end);
         jmap.setCenter(turn, true);
         jmap.setRotation(ROT_SIGN * head, true);
@@ -269,7 +309,7 @@
           s += (target - s) * Math.min(1, dt * 3);
           guide();
         }
-        if (sim || (hasFix && off === 0)) {
+        if (sim || (hasFix && joined && off === 0)) {
           pos = RM.pointAt(route, s);
           const want = RM.headingAt(route, s);
           if (!route.headingReady) { head = want; route.headingReady = true; }
@@ -311,8 +351,21 @@
         pos = p;
       } else {
         const m = snap(p);
-        if (m.dist < 35) { off = 0; target = m.s; }
-        else { pos = p; off++; speed = 0; if (off >= 3) plan(dest, true); }
+        const ev = NL
+          ? NL.evaluateOffRoute({ dist: m.dist, joined, offCount: off, sim })
+          : { joined: m.dist < 35, offCount: m.dist < 35 ? 0 : off + 1, reroute: m.dist >= 35 && off + 1 >= 3, onRoute: m.dist < 35 };
+        joined = ev.joined;
+        off = ev.offCount;
+        if (ev.onRoute) {
+          const merged = NL ? NL.mergeRouteProgress(s, m.s) : { s: m.s, held: false };
+          if (merged.held) target = Math.max(target, s);
+          else if (merged.s + 1 < s) { s = target = merged.s; }
+          else target = merged.s;
+        } else {
+          pos = p;
+          if (joined) speed = 0;
+          if (ev.reroute) plan(dest, true);
+        }
       }
     }
 

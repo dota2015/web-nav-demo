@@ -9,6 +9,44 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 pos = {"fix": False}
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+SHARED = os.path.join(ROOT, "shared")
+
+MIME = {
+    ".js": "application/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".bin": "application/octet-stream",
+    ".mp4": "video/mp4",
+    ".glb": "model/gltf-binary",
+}
+
+def load_env():
+    for path in (os.path.join(ROOT, ".env"), os.path.join(HERE, ".env")):
+        if not os.path.isfile(path):
+            continue
+        with open(path, encoding="utf-8") as f:
+            for raw in f:
+                line = raw.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+def amap_config():
+    key = os.environ.get("AMAP_KEY", "").strip()
+    code = os.environ.get("AMAP_SECURITY_CODE", "").strip()
+    cfg = {"amapKey": key, "amapSecurityCode": code}
+    if not key or not code:
+        cfg["error"] = "缺少 AMAP_KEY 或 AMAP_SECURITY_CODE，请在环境变量或 .env 中配置"
+    return cfg
+
+def safe_shared(rel):
+    fp = os.path.realpath(os.path.join(SHARED, rel))
+    root = os.path.realpath(SHARED)
+    if fp != root and not fp.startswith(root + os.sep):
+        return None
+    return fp
 
 def gps_loop():
     global pos
@@ -51,6 +89,21 @@ async def synth(text):
     return bytes(buf)
 
 class Handler(SimpleHTTPRequestHandler):
+    def send_bytes(self, data, ctype):
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def send_path(self, fp):
+        if not fp or not os.path.isfile(fp):
+            return self.send_error(404)
+        ext = os.path.splitext(fp)[1].lower()
+        with open(fp, "rb") as f:
+            data = f.read()
+        self.send_bytes(data, MIME.get(ext, "application/octet-stream"))
+
     def tts(self):
         text = parse_qs(urlparse(self.path).query).get("text", [""])[0][:100]
         try:
@@ -59,43 +112,40 @@ class Handler(SimpleHTTPRequestHandler):
             print("TTS 失败:", e)
             return self.send_error(502)
         tts_cache[text] = audio
-        self.send_response(200)
-        self.send_header("Content-Type", "audio/mpeg")
-        self.send_header("Content-Length", str(len(audio)))
-        self.end_headers()
-        self.wfile.write(audio)
+        self.send_bytes(audio, "audio/mpeg")
 
     def send_shared(self, path):
         name = os.path.basename(path)
-        if name not in ("road-math.js", "nav-app.js"):
+        if name not in ("road-math.js", "nav-app.js", "nav-logic.js", "nav.css"):
             return self.send_error(404)
-        fp = os.path.join(ROOT, "shared", name)
-        data = open(fp, "rb").read()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/javascript; charset=utf-8")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+        self.send_path(os.path.join(SHARED, name))
 
     def do_GET(self):
         path = urlparse(self.path).path
         if path == "/tts" or self.path.startswith("/tts?"):
             self.tts()
+        elif path == "/config.js":
+            body = ("window.__NAV_CONFIG__ = " + json.dumps(amap_config(), ensure_ascii=False) + ";").encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/javascript; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
         elif path == "/pos":
             p = pos
             if p.get("fix") and time.time() - p.get("t", 0) > 5:
                 p = {"fix": False}
-            body = json.dumps(p).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            self.send_bytes(json.dumps(p).encode(), "application/json")
         elif path in ("/", "/index.html"):
             self.path = "/index.html"
             super().do_GET()
         elif path.startswith("/shared/"):
             self.send_shared(path)
+        elif path in ("/three.min.js", "/surround.mp4"):
+            self.send_path(safe_shared(path.lstrip("/")))
+        elif path.startswith("/tex/") or path.startswith("/models/") or path.startswith("/img/"):
+            self.send_path(safe_shared(path.lstrip("/")))
         else:
             super().do_GET()
 
@@ -103,6 +153,9 @@ class Handler(SimpleHTTPRequestHandler):
         pass
 
 if __name__ == "__main__":
+    load_env()
+    if not os.environ.get("AMAP_KEY") or not os.environ.get("AMAP_SECURITY_CODE"):
+        print("警告: 未配置 AMAP_KEY / AMAP_SECURITY_CODE，地图将无法加载。见 .env.example")
     threading.Thread(target=sim_loop if "--sim" in sys.argv else gps_loop, daemon=True).start()
     print("打开 http://127.0.0.1:8000")
     ThreadingHTTPServer(("127.0.0.1", 8000), partial(Handler, directory=HERE)).serve_forever()

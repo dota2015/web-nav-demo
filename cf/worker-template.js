@@ -57,9 +57,21 @@ async function tts(text) {
   let o = 0; for (const c of chunks) { out.set(c, o); o += c.length; }
   return out;
 }
+function amapConfigJs(env) {
+  const amapKey = (env && env.AMAP_KEY) || "";
+  const amapSecurityCode = (env && env.AMAP_SECURITY_CODE) || "";
+  const cfg = { amapKey, amapSecurityCode };
+  if (!amapKey || !amapSecurityCode) {
+    cfg.error = "缺少 Worker 环境变量 AMAP_KEY 或 AMAP_SECURITY_CODE";
+  }
+  return "window.__NAV_CONFIG__ = " + JSON.stringify(cfg) + ";";
+}
 export default {
-  async fetch(req) {
+  async fetch(req, env) {
     const u = new URL(req.url);
+    if (u.pathname === "/config.js") {
+      return new Response(amapConfigJs(env), { headers: { "Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "no-store" } });
+    }
     if (u.pathname === "/tts") {
       const text = (u.searchParams.get("text") || "").slice(0, 100);
       try {
