@@ -3,21 +3,29 @@ const SPLAT = __SPLAT__;
 const IMGS = __IMGS__;
 const VID = __VID__;
 const THREEJS = __THREE__;
-const TOKEN = "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
-async function gec() {
-  let ticks = (Date.now() / 1000 + 11644473600) * 1e7;
-  ticks -= ticks % 3e9;
-  const data = new TextEncoder().encode(String(Math.floor(ticks)) + TOKEN);
-  const hash = await crypto.subtle.digest("SHA-256", data);
-  return [...new Uint8Array(hash)].map(b => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+let clockSkewSec = 0;
+function gec() {
+  return generateSecMsGecV2(Date.now() / 1000 + clockSkewSec, TOKEN);
 }
-async function tts(text) {
+async function openTtsSocket() {
   const id = crypto.randomUUID().replaceAll("-", "");
   const url = "https://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken=" + TOKEN +
-    "&Sec-MS-GEC=" + await gec() + "&Sec-MS-GEC-Version=2-143.0.3650.75&ConnectionId=" + id;
+    "&Sec-MS-GEC=" + gec() + "&Sec-MS-GEC-Version=2-143.0.3650.75&ConnectionId=" + id;
   const resp = await fetch(url, { headers: { Upgrade: "websocket",
       "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0",
       "Origin": "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold" } });
+  return { id, resp };
+}
+async function tts(text) {
+  let opened = await openTtsSocket();
+  if (!opened.resp.webSocket && opened.resp.status === 403) {
+    const date = opened.resp.headers.get("Date");
+    const server = date ? Date.parse(date) / 1000 : NaN;
+    if (Number.isFinite(server)) clockSkewSec += server - Date.now() / 1000;
+    opened = await openTtsSocket();
+  }
+  const id = opened.id;
+  const resp = opened.resp;
   const ws = resp.webSocket;
   if (!ws) throw new Error("no websocket " + resp.status);
   ws.accept();
