@@ -125,22 +125,67 @@
     });
     const trafficLayer = new AMap.TileLayer.Traffic({ zIndex: 10, opacity: 0.9 });
     const satLayer = new AMap.TileLayer.Satellite({ zIndex: 1 });
-    const jmap = new AMap.Map("jmap", {
-      viewMode: "3D", zoom: 19, pitch: 45,
-      center: [116.397428, 39.90923], mapStyle: "amap://styles/darkblue",
-      features: ["bg", "road", "building", "point"],
-      dragEnable: false, zoomEnable: false, scrollWheel: false, doubleClickZoom: false, keyboardEnable: false,
-    });
-    const jline = new AMap.Polyline({ strokeColor: "#19b96b", strokeWeight: 12, showDir: true, lineJoin: "round", zIndex: 50 });
-    const jcar = new AMap.Marker({
-      anchor: "center", zIndex: 300,
-      content: '<svg width="40" height="40" viewBox="0 0 64 64"><circle cx="32" cy="32" r="17" fill="#fff"/><path d="M32 17 L43 45 L32 38 L21 45 Z" fill="#1677ff"/></svg>',
-    });
-    jline.setMap(jmap); jcar.setMap(jmap);
+    let jmap = null, jline = null, jcar = null, jMapFailed = false, jHealthAt = 0;
+    const jcanvas = $("jcanvas");
+    const carHud = document.createElement("div");
+    carHud.id = "carHud";
+    carHud.innerHTML = '<svg width="64" height="64" viewBox="0 0 64 64"><circle class="carpulse" cx="32" cy="32" r="26" fill="#2f7bff"/><circle cx="32" cy="32" r="17" fill="#fff"/><path d="M32 17 L43 45 L32 38 L21 45 Z" fill="#1677ff"/></svg>';
+    $("map").appendChild(carHud);
     setJunctionVisible(false);
+    const junctionAmapHealthy = () => {
+      if (!jmap) return false;
+      const host = $("jmap");
+      if (!host || host.clientWidth < 8 || host.clientHeight < 8) return false;
+      const canvas = host.querySelector("canvas");
+      if (canvas) return canvas.width >= 8 && canvas.height >= 8 && canvas.clientWidth >= 8 && canvas.clientHeight >= 8;
+      const tiles = [...host.querySelectorAll(".amap-layer-tile img")];
+      return tiles.some((img) => img.naturalWidth > 8 && img.clientWidth > 4);
+    };
+    const markJunctionHealth = () => {
+      const box = $("junction");
+      const ok = junctionAmapHealthy();
+      box.classList.toggle("amap-ok", ok);
+      return ok;
+    };
+    const ensureJunctionMap = () => {
+      if (jMapFailed) return false;
+      const host = $("jmap");
+      if (!host || host.clientWidth < 8 || host.clientHeight < 8) return false;
+      try {
+        if (!jmap) {
+          jmap = new AMap.Map("jmap", {
+            viewMode: "2D", zoom: 18.5, pitch: 0, rotation: 0,
+            center: [116.397428, 39.90923], mapStyle: "amap://styles/darkblue",
+            features: ["bg", "road", "building", "point"],
+            dragEnable: false, zoomEnable: false, scrollWheel: false, doubleClickZoom: false, keyboardEnable: false,
+            animateEnable: false,
+          });
+          jline = new AMap.Polyline({ strokeColor: "#19b96b", strokeWeight: 10, showDir: true, lineJoin: "round", zIndex: 50 });
+          jcar = new AMap.Marker({
+            anchor: "center", zIndex: 300,
+            content: '<svg width="40" height="40" viewBox="0 0 64 64"><circle cx="32" cy="32" r="17" fill="#fff"/><path d="M32 17 L43 45 L32 38 L21 45 Z" fill="#1677ff"/></svg>',
+          });
+          jline.setMap(jmap);
+          jcar.setMap(jmap);
+        }
+        jmap.resize();
+        if (route && route.pts) jline.setPath(route.pts);
+        return true;
+      } catch (e) {
+        console.error(e);
+        jMapFailed = true;
+        $("junction").classList.remove("amap-ok");
+        return false;
+      }
+    };
     const syncMaps = () => {
       try { map.resize(); } catch (e) {}
-      try { jmap.resize(); } catch (e) {}
+      if ($("junction").classList.contains("show")) {
+        ensureJunctionMap();
+        markJunctionHealth();
+      } else {
+        try { if (jmap) jmap.resize(); } catch (e) {}
+      }
     };
     const onViewportChange = () => {
       requestAnimationFrame(() => {
@@ -161,6 +206,8 @@
       content: '<svg width="64" height="64" viewBox="0 0 64 64"><circle class="carpulse" cx="32" cy="32" r="26" fill="#2f7bff"/><circle cx="32" cy="32" r="17" fill="#fff"/><path d="M32 17 L43 45 L32 38 L21 45 Z" fill="#1677ff"/></svg>',
     });
     car.setMap(map);
+    car.hide();
+    carHud.classList.add("show");
     const casing = new AMap.Polyline({ strokeColor: "#ffffff", strokeWeight: 21, lineJoin: "round", zIndex: 49 });
     const line = new AMap.Polyline({ strokeColor: "#19b96b", strokeWeight: 15, showDir: true, lineJoin: "round", zIndex: 50 });
     const driving = new AMap.Driving({});
@@ -169,7 +216,7 @@
     let route = null, dest = null, s = 0, target = 0, sim = false, follow = true;
     let off = 0, planning = false, hasFix = false, last = performance.now(), pendingSim = false;
     let joined = false, rerouteState = { fails: 0, nextAt: 0, lastSayAt: 0 };
-    let lastHudAt = 0, lastMapAt = 0, lastJunctionAt = 0, lastMapHead = 0, lastMapPos = null, lastZoom = 0, lastCarAt = 0;
+    let lastHudAt = 0, lastJunctionAt = 0, lastZoom = 0, followUi = null;
     let lastGuide = { st: null, left: 0 };
     $("tip").textContent = KEY && SECURITY ? "请选择目的地" : (CFG.error || "未配置高德地图密钥，请设置 AMAP_KEY 与 AMAP_SECURITY_CODE");
 
@@ -224,7 +271,8 @@
         RM.buildScenery(route);
         window.__navRoute = route;
         s = target = 0; off = 0;
-        casing.setPath(pts); casing.setMap(map); line.setPath(pts); line.setMap(map); jline.setPath(pts);
+        casing.setPath(pts); casing.setMap(map); line.setPath(pts); line.setMap(map);
+        if (jline) jline.setPath(pts);
         follow = true;
         if (pendingSim) { pendingSim = false; sim = true; speed = 0; $("sim").textContent = "停止模拟"; say("开始模拟导航"); }
         if (rerouting) {
@@ -239,6 +287,113 @@
 
     function snap(p) {
       return RM.snapToRoute(route, p, s);
+    }
+
+    function drawJunctionView(turn) {
+      if (!jcanvas) return;
+      const box = $("junction");
+      const cssW = box.clientWidth;
+      const cssH = box.clientHeight;
+      if (cssW < 8 || cssH < 8) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const pw = Math.round(cssW * dpr), ph = Math.round(cssH * dpr);
+      if (jcanvas.width !== pw || jcanvas.height !== ph) {
+        jcanvas.width = pw;
+        jcanvas.height = ph;
+      }
+      const g = jcanvas.getContext("2d");
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g.fillStyle = "#10202c";
+      g.fillRect(0, 0, cssW, cssH);
+      g.strokeStyle = "rgba(255,255,255,.06)";
+      g.lineWidth = 1;
+      for (let x = 16; x < cssW; x += 22) {
+        g.beginPath(); g.moveTo(x, 0); g.lineTo(x, cssH); g.stroke();
+      }
+      for (let y = 16; y < cssH; y += 22) {
+        g.beginPath(); g.moveTo(0, y); g.lineTo(cssW, y); g.stroke();
+      }
+      if (!route || !turn) return;
+      const origin = turn;
+      const rot = -head * RAD;
+      const scale = Math.min(cssW, cssH) / 168;
+      const project = (p) => {
+        const d = xy(p, origin);
+        const xr = d[0] * Math.cos(rot) - d[1] * Math.sin(rot);
+        const yr = d[0] * Math.sin(rot) + d[1] * Math.cos(rot);
+        return [cssW * 0.5 + xr * scale, cssH * 0.58 - yr * scale];
+      };
+      const drawPath = (pts, color, width) => {
+        if (!pts.length) return;
+        g.beginPath();
+        pts.forEach((p, i) => {
+          const q = project(p);
+          if (i) g.lineTo(q[0], q[1]);
+          else g.moveTo(q[0], q[1]);
+        });
+        g.strokeStyle = color;
+        g.lineWidth = width;
+        g.lineJoin = "round";
+        g.lineCap = "round";
+        g.stroke();
+      };
+      const nearby = [];
+      const from = Math.max(0, s - 50);
+      const to = Math.min(route.total, s + 180);
+      for (let d = from; d <= to; d += 3) nearby.push(RM.pointAt(route, d));
+      nearby.push(RM.pointAt(route, to));
+      drawPath(nearby, "#d9e4ea", 16);
+      drawPath(nearby, "#19b96b", 10);
+      const turnPt = project(turn);
+      g.fillStyle = "rgba(255,194,51,.92)";
+      g.beginPath();
+      g.arc(turnPt[0], turnPt[1], 5, 0, Math.PI * 2);
+      g.fill();
+      const carPt = project(pos);
+      g.save();
+      g.translate(carPt[0], carPt[1]);
+      g.fillStyle = "#ffffff";
+      g.beginPath();
+      g.arc(0, 0, 11, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = "#1677ff";
+      g.beginPath();
+      g.moveTo(0, -9);
+      g.lineTo(7, 8);
+      g.lineTo(0, 4);
+      g.lineTo(-7, 8);
+      g.closePath();
+      g.fill();
+      g.restore();
+    }
+
+    function updateJunctionView(st, left) {
+      const showJ = !!(st && isTurnAction(st.action) && left < 300 && route && route.total - s > 30);
+      setJunctionVisible(showJ);
+      if (!showJ) {
+        $("junction").classList.remove("amap-ok");
+        return false;
+      }
+      const turn = RM.pointAt(route, st.end);
+      setText("jlabel", `${Math.round(left)} 米后 ${st.text}`);
+      drawJunctionView(turn);
+      const ready = ensureJunctionMap();
+      if (ready && jmap && turn && Number.isFinite(turn[0]) && Number.isFinite(turn[1]) && Number.isFinite(pos[0]) && Number.isFinite(pos[1])) {
+        try {
+          jmap.setCenter(turn, true);
+          jmap.setRotation(ROT_SIGN * head, true);
+          jcar.setPosition(pos);
+          jcar.setAngle(0);
+        } catch (e) {
+          console.error(e);
+        }
+      }
+      const nowMs = performance.now();
+      if (nowMs - jHealthAt >= 240) {
+        markJunctionHealth();
+        jHealthAt = nowMs;
+      }
+      return true;
     }
 
     function guide() {
@@ -268,19 +423,8 @@
       if (st.road) { setText("roadName", st.road); setText("taskname", st.road); }
       setHtml("remain", `${remainKm.toFixed(2)} 公里 <b>${remainMin ? Math.floor(remainMin / 60) + "小时" + (remainMin % 60) + "分钟" : "--"}</b>`);
       setText("sweepState", speed > 0.5 ? "清扫中" : "待作业");
-      const showJ = isTurnAction(act) && left < 300 && route.total - s > 30;
-      setJunctionVisible(showJ);
-      const nowMs = performance.now();
-      if (showJ && nowMs - lastJunctionAt >= 180) {
-        try { jmap.resize(); } catch (e) {}
-        const turn = RM.pointAt(route, st.end);
-        jmap.setCenter(turn, true);
-        jmap.setRotation(ROT_SIGN * head, true);
-        jcar.setPosition(pos);
-        jcar.setAngle(0);
-        setText("jlabel", `${Math.round(left)} 米后 ${st.text}`);
-        lastJunctionAt = nowMs;
-      }
+      const showJ = updateJunctionView(st, left);
+      lastJunctionAt = performance.now();
       const wantZoom = follow ? (showJ && left < 120 ? 18.5 : 17.5) : lastZoom;
       if (follow && wantZoom !== lastZoom) {
         map.setZoom(wantZoom);
@@ -346,22 +490,27 @@
       } else {
         window.__routeAhead = null;
       }
-      const nowMs = performance.now();
-      if (nowMs - lastCarAt >= 80) {
-        car.setPosition(pos);
-        car.setAngle(follow ? 0 : head - ROT_SIGN * map.getRotation());
-        lastCarAt = nowMs;
-      }
       if (follow) {
-        const moved = !lastMapPos || meters(lastMapPos, pos) >= 0.6;
-        const turned = Math.abs(RM.wrap180(head - lastMapHead)) >= 0.8;
-        if ((nowMs - lastMapAt >= 180 && (moved || turned)) || nowMs - lastMapAt >= 320) {
-          map.setRotation(ROT_SIGN * head, true);
-          map.setCenter(pos, true);
-          lastMapAt = nowMs;
-          lastMapHead = head;
-          lastMapPos = pos;
+        if (followUi !== true) {
+          car.hide();
+          carHud.classList.add("show");
+          followUi = true;
         }
+        map.setRotation(ROT_SIGN * head, true);
+        map.setCenter(pos, true);
+      } else {
+        if (followUi !== false) {
+          carHud.classList.remove("show");
+          car.show();
+          followUi = false;
+        }
+        car.setPosition(pos);
+        car.setAngle(head - ROT_SIGN * map.getRotation());
+      }
+      if (route && lastGuide.st && performance.now() - lastJunctionAt >= 32) {
+        const left = Math.max(0, (lastGuide.st.end || 0) - s);
+        updateJunctionView(lastGuide.st, left);
+        lastJunctionAt = performance.now();
       }
       const shown = route || sim ? speed : 0;
       setText("speed", String(Math.round(shown * 3.6)));
@@ -418,8 +567,8 @@
     } else $("eta").textContent = "浏览器不支持定位";
 
     map.on("click", (e) => { sim = false; speed = 0; $("sim").textContent = "模拟行驶"; plan([e.lnglat.lng, e.lnglat.lat]); });
-    map.on("dragstart", () => { follow = false; });
-    $("follow").onclick = () => { follow = true; map.setZoom(17.5); map.setPitch(50); };
+    map.on("dragstart", () => { follow = false; carHud.classList.remove("show"); car.show(); });
+    $("follow").onclick = () => { follow = true; map.setZoom(17.5); map.setPitch(50); car.hide(); carHud.classList.add("show"); map.setCenter(pos, true); map.setRotation(ROT_SIGN * head, true); };
     $("voice").onclick = () => {
       voice.on = !voice.on;
       $("voice").classList.toggle("on", voice.on);

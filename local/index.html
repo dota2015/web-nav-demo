@@ -17,7 +17,7 @@
 </div>
 <div id="app">
   <div id="left">
-    <div id="shift"><span class="time">07:00~17:00</span><span class="badge">全天班</span><span id="appVer" aria-label="版本号">v1.1.0 (build 20261223-perf)</span></div>
+    <div id="shift"><span class="time">07:00~17:00</span><span class="badge">全天班</span><span id="appVer" aria-label="版本号">v1.1.1 (build 20261223-navfix)</span></div>
     <div id="stats">⚑ <span id="statKm">0.00</span> 公里&nbsp; <span id="statHr">0.00</span> 小时&nbsp; <span id="statPct">0.00%</span></div>
     <div id="taskname">作业路线</div>
     <div id="search" class="card"><input id="q" placeholder="搜索目的地"><button id="go">导航</button></div>
@@ -50,7 +50,7 @@
     </div>
     <div id="progress"><div id="progressFill"></div></div>
     <div id="roadbar"><span id="roadName">作业路段</span><b id="roadPct">0.00%</b></div>
-    <div id="junction" class="card" aria-hidden="true"><div class="jlabel" id="jlabel">路口放大</div><div id="jmap"></div></div>
+    <div id="junction" class="card" aria-hidden="true"><div class="jlabel" id="jlabel">路口放大</div><canvas id="jcanvas"></canvas><div id="jmap"></div></div>
     <div id="toolbar">
       <button>D</button><button>←</button><button>→</button>
       <button id="brushL" class="on">贴左清扫</button>

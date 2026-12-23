@@ -1,6 +1,6 @@
 (function (root) {
-  const VERSION = "1.1.0";
-  const BUILD = "20261223-perf";
+  const VERSION = "1.1.1";
+  const BUILD = "20261223-navfix";
   const info = {
     version: VERSION,
     build: BUILD,
