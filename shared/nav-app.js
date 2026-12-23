@@ -1,0 +1,753 @@
+(function () {
+  const CFG = window.NAV_CONFIG || { locate: "geolocation" };
+  const KEY = "f9f944533f834a595cb7987d8595cfcd";
+  window._AMapSecurityConfig = { securityJsCode: "3b94ea4f29ad24671adfb57a5e95f0bd" };
+  const ROT_SIGN = -1;
+  const $ = (id) => document.getElementById(id);
+  const RAD = Math.PI / 180;
+  const RM = window.RoadMath;
+
+  const xy = (p, o) => [(p[0] - o[0]) * RAD * 6378137 * Math.cos(o[1] * RAD), (p[1] - o[1]) * RAD * 6378137];
+  const meters = (a, b) => Math.hypot(...xy(b, a));
+  const bearing = (a, b) => { const d = xy(b, a); return (Math.atan2(d[0], d[1]) / RAD + 360) % 360; };
+  const turnTo = (from, to, k) => from + RM.wrap180(to - from) * k;
+
+  function toGcj(lng, lat) {
+    const x = lng - 105, y = lat - 35, PI = Math.PI;
+    const w = (v) => (20 * Math.sin(6 * v * PI) + 20 * Math.sin(2 * v * PI)) * 2 / 3;
+    let dLat = -100 + 2 * x + 3 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x)) + w(x)
+      + (20 * Math.sin(y * PI) + 40 * Math.sin(y / 3 * PI)) * 2 / 3 + (160 * Math.sin(y / 12 * PI) + 320 * Math.sin(y * PI / 30)) * 2 / 3;
+    let dLng = 300 + x + 2 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x)) + w(x)
+      + (20 * Math.sin(x * PI) + 40 * Math.sin(x / 3 * PI)) * 2 / 3 + (150 * Math.sin(x / 12 * PI) + 300 * Math.sin(x / 30 * PI)) * 2 / 3;
+    const a = 6378245, ee = 0.00669342162296594;
+    const m = 1 - ee * Math.sin(lat * RAD) ** 2;
+    dLat = dLat * 180 / ((a * (1 - ee)) / (m * Math.sqrt(m)) * PI);
+    dLng = dLng * 180 / (a / Math.sqrt(m) * Math.cos(lat * RAD) * PI);
+    return [lng + dLng, lat + dLat];
+  }
+
+  const voice = {
+    on: true,
+    pending: null,
+    speaking: false,
+    audio: null,
+    fails: 0,
+    degradeUntil: 0,
+  };
+  function stopVoice() {
+    voice.pending = null;
+    voice.speaking = false;
+    if (voice.audio) {
+      voice.audio.onended = voice.audio.onerror = null;
+      voice.audio.pause();
+      voice.audio.src = "";
+      voice.audio = null;
+    }
+    if (window.speechSynthesis) speechSynthesis.cancel();
+  }
+  function say(text) {
+    if (!voice.on || !text) return;
+    voice.pending = text;
+    if (!voice.speaking) playNext();
+  }
+  function playNext() {
+    const text = voice.pending;
+    voice.pending = null;
+    voice.speaking = !!text;
+    if (!text) return;
+    const done = () => { voice.speaking = false; if (voice.pending) playNext(); };
+    const speakLocal = () => {
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = "zh-CN";
+      u.onend = u.onerror = done;
+      speechSynthesis.speak(u);
+    };
+    if (Date.now() < voice.degradeUntil) { speakLocal(); return; }
+    const audio = new Audio("/tts?text=" + encodeURIComponent(text));
+    voice.audio = audio;
+    let settled = false;
+    const fail = () => {
+      if (settled) return;
+      settled = true;
+      voice.fails += 1;
+      if (voice.fails >= 2) voice.degradeUntil = Date.now() + 20000;
+      speakLocal();
+    };
+    audio.onended = () => { if (settled) return; settled = true; voice.fails = 0; voice.audio = null; done(); };
+    audio.onerror = fail;
+    audio.play().catch(fail);
+  }
+
+  function isTurnAction(act) {
+    return /左转|右转|掉头|左后|右后|向左|向右|靠左|靠右|环岛/.test(act || "");
+  }
+  function setJunctionVisible(show) {
+    const box = $("junction");
+    box.classList.toggle("show", !!show);
+    box.setAttribute("aria-hidden", show ? "false" : "true");
+  }
+
+  const script = document.createElement("script");
+  script.src = "https://webapi.amap.com/maps?v=2.0&key=" + KEY + "&plugin=AMap.Driving,AMap.AutoComplete,AMap.PlaceSearch";
+  script.onload = () => {
+    let tries = 0;
+    const wait = () => {
+      if (window.AMap && AMap.Map && AMap.Driving) start();
+      else if (++tries < 100) setTimeout(wait, 100);
+      else $("tip").textContent = "地图加载失败，请刷新重试";
+    };
+    wait();
+  };
+  script.onerror = () => { $("tip").textContent = "地图加载失败，请检查网络"; };
+  document.head.appendChild(script);
+
+  function start() {
+    const map = new AMap.Map("map", {
+      viewMode: "3D", zoom: 17.5, pitch: 55, rotation: 0,
+      center: [116.397428, 39.90923], mapStyle: "amap://styles/darkblue",
+      features: ["bg", "road", "building", "point"],
+    });
+    const trafficLayer = new AMap.TileLayer.Traffic({ zIndex: 10, opacity: 0.9 });
+    const satLayer = new AMap.TileLayer.Satellite({ zIndex: 1 });
+    const jmap = new AMap.Map("jmap", {
+      viewMode: "3D", zoom: 19, pitch: 45,
+      center: [116.397428, 39.90923], mapStyle: "amap://styles/darkblue",
+      features: ["bg", "road", "building", "point"],
+      dragEnable: false, zoomEnable: false, scrollWheel: false, doubleClickZoom: false, keyboardEnable: false,
+    });
+    const jline = new AMap.Polyline({ strokeColor: "#19b96b", strokeWeight: 12, showDir: true, lineJoin: "round", zIndex: 50 });
+    const jcar = new AMap.Marker({
+      anchor: "center", zIndex: 300,
+      content: '<svg width="40" height="40" viewBox="0 0 64 64"><circle cx="32" cy="32" r="17" fill="#fff"/><path d="M32 17 L43 45 L32 38 L21 45 Z" fill="#1677ff"/></svg>',
+    });
+    jline.setMap(jmap); jcar.setMap(jmap);
+    setJunctionVisible(false);
+    const car = new AMap.Marker({
+      position: map.getCenter(), anchor: "center", zIndex: 300,
+      content: '<svg width="64" height="64" viewBox="0 0 64 64"><circle class="carpulse" cx="32" cy="32" r="26" fill="#2f7bff"/><circle cx="32" cy="32" r="17" fill="#fff"/><path d="M32 17 L43 45 L32 38 L21 45 Z" fill="#1677ff"/></svg>',
+    });
+    car.setMap(map);
+    const casing = new AMap.Polyline({ strokeColor: "#ffffff", strokeWeight: 21, lineJoin: "round", zIndex: 49 });
+    const line = new AMap.Polyline({ strokeColor: "#19b96b", strokeWeight: 15, showDir: true, lineJoin: "round", zIndex: 50 });
+    const driving = new AMap.Driving({});
+
+    let pos = [116.397428, 39.90923], head = 0, speed = 0;
+    let route = null, dest = null, s = 0, target = 0, sim = false, follow = true;
+    let off = 0, planning = false, hasFix = false, last = performance.now(), pendingSim = false;
+    $("tip").textContent = "请选择目的地";
+
+    function clearRouteView() {
+      route = null;
+      window.__routeAhead = null;
+      window.__navRoute = null;
+      setJunctionVisible(false);
+    }
+
+    function plan(to, rerouting) {
+      if (planning) return;
+      planning = true; dest = to;
+      driving.search(pos, to, (status, result) => {
+        planning = false;
+        if (status !== "complete") {
+          if (pendingSim && !plan.retried) {
+            plan.retried = true;
+            pos = [116.397428, 39.90923];
+            setTimeout(() => plan([pos[0] + 0.045, pos[1] - 0.03]), 300);
+            return;
+          }
+          pendingSim = false;
+          $("tip").textContent = "路线规划失败" + (result && result.info ? "：" + result.info : "");
+          return;
+        }
+        plan.retried = false;
+        const pts = [], cum = [], steps = [];
+        for (const st of result.routes[0].steps) {
+          for (const p of st.path) {
+            const q = [p.lng, p.lat];
+            const d = pts.length ? meters(pts[pts.length - 1], q) : 0;
+            if (pts.length && d < 0.5) continue;
+            cum.push(pts.length ? cum[cum.length - 1] + d : 0);
+            pts.push(q);
+          }
+          steps.push({ end: cum[cum.length - 1], action: st.action || "", road: st.road, said: {} });
+        }
+        steps.forEach((st, i) => {
+          const next = steps[i + 1];
+          st.text = !next ? "到达目的地" : (st.action || "继续行驶") + (next.road ? "，进入" + next.road : "");
+        });
+        route = { pts, cum, steps, total: cum[cum.length - 1], time: result.routes[0].time || 0 };
+        window.__navRoute = route;
+        s = target = 0; off = 0;
+        casing.setPath(pts); casing.setMap(map); line.setPath(pts); line.setMap(map); jline.setPath(pts);
+        follow = true;
+        if (pendingSim) { pendingSim = false; sim = true; speed = 0; $("sim").textContent = "停止模拟"; say("开始模拟导航"); }
+        say(rerouting ? "您已偏航，已为您重新规划路线" : `路线规划完成，全程${(route.total / 1000).toFixed(1)}公里`);
+      });
+    }
+
+    function snap(p) {
+      const { pts, cum } = route;
+      let best = { dist: Infinity, s };
+      for (let i = 0; i < pts.length - 1; i++) {
+        if (cum[i + 1] < s - 60 || cum[i] > s + 400) continue;
+        const b = xy(pts[i + 1], pts[i]), q = xy(p, pts[i]);
+        const k = Math.min(1, Math.max(0, (q[0] * b[0] + q[1] * b[1]) / (b[0] * b[0] + b[1] * b[1] || 1)));
+        const dist = Math.hypot(q[0] - k * b[0], q[1] - k * b[1]);
+        if (dist < best.dist) best = { dist, s: cum[i] + k * (cum[i + 1] - cum[i]) };
+      }
+      return best;
+    }
+
+    function guide() {
+      const st = route.steps.find((x) => x.end > s + 1) || route.steps[route.steps.length - 1];
+      const left = Math.max(0, st.end - s);
+      $("dist").innerHTML = left > 1000 ? (left / 1000).toFixed(1) + " <small>公里</small>" : Math.round(left / 10) * 10 + " <small>米</small>";
+      $("tip").textContent = st.text;
+      const act = st.action || "";
+      const deg = /掉头/.test(act) ? 180 : /左后/.test(act) ? -135 : /右后/.test(act) ? 135
+        : /左转|向左/.test(act) ? -90 : /右转|向右/.test(act) ? 90
+        : /左前方|靠左/.test(act) ? -45 : /右前方|靠右/.test(act) ? 45 : 0;
+      document.querySelector("#arrow svg").style.transform = `rotate(${deg}deg)`;
+      const remainKm = (route.total - s) / 1000;
+      const remainMin = route.time ? Math.max(1, Math.round(route.time * (route.total - s) / route.total / 60)) : 0;
+      const arr = new Date(Date.now() + remainMin * 60000);
+      $("eta").textContent = remainMin ? `${remainMin} 分钟 · ${String(arr.getHours()).padStart(2, "0")}:${String(arr.getMinutes()).padStart(2, "0")} 到达` : "导航中";
+      $("sub").textContent = `剩余 ${remainKm.toFixed(1)} 公里`;
+      const pct = route.total ? (s / route.total * 100) : 0;
+      $("statKm").textContent = (s / 1000).toFixed(2);
+      $("statPct").textContent = pct.toFixed(2) + "%";
+      $("roadPct").textContent = pct.toFixed(2) + "%";
+      $("progressFill").style.height = pct + "%";
+      if (st.road) { $("roadName").textContent = st.road; $("taskname").textContent = st.road; }
+      $("remain").innerHTML = `${remainKm.toFixed(2)} 公里 <b>${remainMin ? Math.floor(remainMin / 60) + "小时" + (remainMin % 60) + "分钟" : "--"}</b>`;
+      $("sweepState").textContent = speed > 0.5 ? "清扫中" : "待作业";
+      const showJ = isTurnAction(act) && left < 300 && route.total - s > 30;
+      setJunctionVisible(showJ);
+      if (showJ) {
+        const turn = RM.pointAt(route, st.end);
+        jmap.setCenter(turn, true);
+        jmap.setRotation(ROT_SIGN * head, true);
+        jcar.setPosition(pos);
+        jcar.setAngle(0);
+        $("jlabel").textContent = `${Math.round(left)} 米后 ${st.text}`;
+        if (follow && left < 120) map.setZoom(18.5);
+      } else if (follow) map.setZoom(17.5);
+      for (const m of [500, 200, 40]) {
+        if (left > m || st.said[m]) continue;
+        st.said[m] = true;
+        if (m > 40 && left < m * 0.7) continue;
+        say(m === 40 ? st.text : `前方${m}米，${st.text}`);
+        break;
+      }
+      return { st, left };
+    }
+
+    function publishRoute() {
+      if (!route) {
+        window.__routeAhead = null;
+        return;
+      }
+      window.__routeAhead = RM.sampleRoute(route, s, head);
+      window.__navHead = head;
+      window.__navS = s;
+    }
+
+    function frame(now) {
+      const dt = Math.min(0.1, (now - last) / 1000); last = now;
+      try { frameBody(dt); } catch (e) { console.error(e); }
+      requestAnimationFrame(frame);
+    }
+    function frameBody(dt) {
+      if (route) {
+        if (sim) {
+          const { st, left } = guide();
+          const want = left < 60 && isTurnAction(st.action) ? 5 : 16;
+          speed += Math.max(-4 * dt, Math.min(2.5 * dt, want - speed));
+          s = target = Math.min(route.total, s + speed * dt);
+        } else if (hasFix) {
+          target = Math.min(route.total, target + speed * dt);
+          s += (target - s) * Math.min(1, dt * 3);
+          guide();
+        }
+        if (sim || (hasFix && off === 0)) {
+          pos = RM.pointAt(route, s);
+          const want = RM.headingAt(route, s);
+          if (!route.headingReady) { head = want; route.headingReady = true; }
+          else head = turnTo(head, want, Math.min(1, dt * 6));
+          publishRoute();
+        }
+        if (route.total - s < 8 && (sim || hasFix)) {
+          sim = false; speed = 0;
+          line.setMap(null); casing.setMap(null);
+          $("sim").textContent = "模拟行驶"; $("dist").textContent = "到达"; $("eta").textContent = "已到达目的地"; $("sub").textContent = "";
+          say("已到达目的地，本次导航结束");
+          clearRouteView();
+        }
+      } else {
+        window.__routeAhead = null;
+      }
+      car.setPosition(pos);
+      if (follow) {
+        map.setRotation(ROT_SIGN * head, true);
+        map.setCenter(pos, true);
+      }
+      car.setAngle(follow ? 0 : head - ROT_SIGN * map.getRotation());
+      const shown = route || sim ? speed : 0;
+      $("speed").textContent = Math.round(shown * 3.6);
+      window.__navSpeed = shown;
+      window.__navHead = head;
+    }
+    requestAnimationFrame(frame);
+    setInterval(() => { if (performance.now() - last > 600) frame(performance.now()); }, 300);
+
+    function onGps(g) {
+      if (sim) return;
+      hasFix = g.fix;
+      if (!g.fix) { speed = 0; $("eta").textContent = "GPS 无定位信号"; return; }
+      const p = toGcj(g.lon, g.lat);
+      speed = g.speed || 0;
+      if (!route) {
+        if (speed > 1.5) head = bearing(pos, p);
+        pos = p;
+      } else {
+        const m = snap(p);
+        if (m.dist < 35) { off = 0; target = m.s; }
+        else { pos = p; off++; speed = 0; if (off >= 3) plan(dest, true); }
+      }
+    }
+
+    if (CFG.locate === "pos") {
+      const poll = async () => {
+        try {
+          const g = await (await fetch("/pos", { cache: "no-store" })).json();
+          onGps(g);
+        } catch (e) { hasFix = false; speed = 0; }
+        setTimeout(poll, 1000);
+      };
+      poll();
+    } else if (navigator.geolocation) {
+      navigator.geolocation.watchPosition(
+        (p) => onGps({ fix: true, lat: p.coords.latitude, lon: p.coords.longitude, speed: p.coords.speed || 0 }),
+        () => onGps({ fix: false }),
+        { enableHighAccuracy: true, maximumAge: 1000 },
+      );
+    } else $("eta").textContent = "浏览器不支持定位";
+
+    map.on("click", (e) => { sim = false; speed = 0; $("sim").textContent = "模拟行驶"; plan([e.lnglat.lng, e.lnglat.lat]); });
+    map.on("dragstart", () => { follow = false; });
+    $("follow").onclick = () => { follow = true; map.setZoom(17.5); map.setPitch(50); };
+    $("voice").onclick = () => {
+      voice.on = !voice.on;
+      $("voice").classList.toggle("on", voice.on);
+      if (!voice.on) stopVoice();
+    };
+    $("traffic").onclick = () => {
+      const on = $("traffic").classList.toggle("on");
+      if (on) trafficLayer.setMap(map); else trafficLayer.setMap(null);
+    };
+    $("sat").onclick = () => {
+      const on = $("sat").classList.toggle("on");
+      if (on) { satLayer.setMap(map); map.setMapStyle("amap://styles/normal"); }
+      else { satLayer.setMap(null); map.setMapStyle("amap://styles/darkblue"); }
+    };
+    const placeSearch = new AMap.PlaceSearch({ city: "全国" });
+    const doSearch = () => {
+      const kw = $("q").value.trim(); if (!kw) return;
+      placeSearch.search(kw, (status, result) => {
+        const poi = result && result.poiList && result.poiList.pois && result.poiList.pois[0];
+        if (status === "complete" && poi) { sim = false; plan([poi.location.lng, poi.location.lat]); }
+        else $("tip").textContent = "没找到这个地点";
+      });
+    };
+    $("go").onclick = doSearch;
+    $("q").onkeydown = (e) => { if (e.key === "Enter") doSearch(); };
+    document.querySelectorAll("#views button").forEach((b) => {
+      b.onclick = () => {
+        document.querySelectorAll("#views button").forEach((x) => x.classList.remove("on"));
+        b.classList.add("on");
+        if (window.__setCamMode) window.__setCamMode(b.dataset.v);
+      };
+    });
+    $("brushL").onclick = () => { $("brushL").classList.add("on"); $("brushR").classList.remove("on"); say("贴左清扫"); };
+    $("brushR").onclick = () => { $("brushR").classList.add("on"); $("brushL").classList.remove("on"); say("贴右清扫"); };
+    $("sim").onclick = () => {
+      if (!route && !sim) {
+        pendingSim = true;
+        $("tip").textContent = "正在规划演示路线";
+        plan([pos[0] + 0.045, pos[1] - 0.03]);
+        return;
+      }
+      sim = !sim; speed = 0; follow = true;
+      $("sim").textContent = sim ? "停止模拟" : "模拟行驶";
+      if (sim) say("开始模拟导航");
+    };
+  }
+
+  startScene();
+
+  function startScene() {
+    window.__rvErr = "";
+    window.addEventListener("error", (e) => { window.__rvErr = (e.message || "") + " @" + (e.lineno || ""); });
+    const host = document.getElementById("right");
+    const canvas = document.createElement("canvas");
+    canvas.id = "realview";
+    canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;z-index:1;";
+    host.insertBefore(canvas, host.children[1]);
+    const loadMask = document.createElement("div");
+    loadMask.style.cssText = "position:absolute;inset:0;z-index:3;background:#101c28;color:#cfe3f2;display:flex;align-items:center;justify-content:center;font-size:18px;";
+    loadMask.textContent = "正在加载 3D 场景…";
+    host.appendChild(loadMask);
+    setTimeout(() => loadMask.remove(), 9000);
+    const vid = document.getElementById("surround");
+    if (vid) vid.style.display = "none";
+    if (!window.THREE) { canvas.remove(); return; }
+    let renderer;
+    try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true }); }
+    catch (e) { canvas.remove(); return; }
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.02;
+
+    const scene = new THREE.Scene();
+    const skyGeo = new THREE.SphereGeometry(420, 24, 14);
+    const skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide, depthWrite: false,
+      uniforms: { top: { value: new THREE.Color(0x7d9fc4) }, mid: { value: new THREE.Color(0xe8c9a8) }, bot: { value: new THREE.Color(0xf7ddba) } },
+      vertexShader: "varying vec3 vP; void main(){vP=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}",
+      fragmentShader: "uniform vec3 top;uniform vec3 mid;uniform vec3 bot;varying vec3 vP;void main(){float h=normalize(vP).y;vec3 c=h>0.18?mix(mid,top,smoothstep(0.18,0.75,h)):mix(bot,mid,smoothstep(-0.05,0.18,h));gl_FragColor=vec4(c,1.0);}",
+    });
+    scene.add(new THREE.Mesh(skyGeo, skyMat));
+    scene.fog = new THREE.FogExp2(0xdcc7ae, 0.0042);
+    const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 900);
+    scene.add(new THREE.HemisphereLight(0xd8ecff, 0x54604c, 0.85));
+    const sun = new THREE.DirectionalLight(0xffd9a8, 2.6);
+    sun.position.set(-42, 26, -60); sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    Object.assign(sun.shadow.camera, { left: -30, right: 30, top: 34, bottom: -30, near: 5, far: 150 });
+    sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
+    scene.add(sun);
+
+    const tl = new THREE.TextureLoader();
+    function pbr(name, rx, ry) {
+      const load = (suffix, srgb) => {
+        const t = tl.load("tex/" + name + "_" + suffix + ".jpg");
+        t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry); t.anisotropy = 8;
+        if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+        return t;
+      };
+      return new THREE.MeshStandardMaterial({ map: load("Diffuse", true), normalMap: load("nor_gl"), roughnessMap: load("Rough"), roughness: 1, metalness: 0 });
+    }
+    const asphaltMat = pbr("asphalt", 2, 18);
+    const grassMat = pbr("grass", 8, 18);
+    const walkMat = pbr("walk", 1.2, 18);
+    const lineMat = new THREE.MeshStandardMaterial({ color: 0xe9edee, roughness: 0.8 });
+    const railMat = new THREE.MeshStandardMaterial({ color: 0xd7dde2, roughness: 0.35, metalness: 0.7 });
+    const curbMat = new THREE.MeshStandardMaterial({ color: 0xb4b9bd, roughness: 0.9 });
+
+    const SAMPLE_N = 90;
+    function makeRibbon(mat, y) {
+      const geo = new THREE.BufferGeometry();
+      const pos = new Float32Array(SAMPLE_N * 2 * 3);
+      const uv = new Float32Array(SAMPLE_N * 2 * 2);
+      const idx = [];
+      for (let i = 0; i < SAMPLE_N - 1; i++) {
+        const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+        idx.push(a, b, c, b, d, c);
+      }
+      geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+      geo.setIndex(idx);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      scene.add(mesh);
+      return mesh;
+    }
+    const roadMesh = makeRibbon(asphaltMat, 0.01);
+    const walkL = makeRibbon(walkMat, 0.08);
+    const walkR = makeRibbon(walkMat, 0.08);
+    const grassL = makeRibbon(grassMat, -0.02);
+    const grassR = makeRibbon(grassMat, -0.02);
+    const edgeL = makeRibbon(lineMat, 0.03);
+    const edgeR = makeRibbon(lineMat, 0.03);
+    const crossMesh = makeRibbon(asphaltMat, 0.015);
+    crossMesh.visible = false;
+
+    function writeRibbon(mesh, samples, lat0, lat1, y) {
+      const pos = mesh.geometry.attributes.position.array;
+      const uv = mesh.geometry.attributes.uv.array;
+      for (let i = 0; i < SAMPLE_N; i++) {
+        const sample = samples[Math.min(samples.length - 1, i)];
+        const a = RM.offsetPoint(sample, lat0);
+        const b = RM.offsetPoint(sample, lat1);
+        const o = i * 6;
+        pos[o] = a.x; pos[o + 1] = y; pos[o + 2] = a.z;
+        pos[o + 3] = b.x; pos[o + 4] = y; pos[o + 5] = b.z;
+        const v = (sample.s || 0) / 18;
+        uv[i * 4] = 0; uv[i * 4 + 1] = v; uv[i * 4 + 2] = 1; uv[i * 4 + 3] = v;
+      }
+      mesh.geometry.attributes.position.needsUpdate = true;
+      mesh.geometry.attributes.uv.needsUpdate = true;
+      mesh.geometry.computeVertexNormals();
+    }
+
+    function pool(count, factory) {
+      const items = [];
+      for (let i = 0; i < count; i++) {
+        const obj = factory(i);
+        obj.visible = false;
+        scene.add(obj);
+        items.push(obj);
+      }
+      return items;
+    }
+    const dashes = pool(48, () => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.02, 2.6), lineMat);
+      m.receiveShadow = true;
+      return m;
+    });
+    const rails = pool(80, () => {
+      const g = new THREE.Group();
+      const a = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.32, 3.6), railMat);
+      a.position.y = 0.78; g.add(a);
+      const b = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.18, 3.6), railMat);
+      b.position.y = 0.42; g.add(b);
+      return g;
+    });
+    const curbs = pool(80, () => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.22, 3.6), curbMat);
+      m.userData.baseY = 0.12;
+      return m;
+    });
+    const trees = pool(36, () => {
+      const g = new THREE.Group();
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 1.6, 8), new THREE.MeshStandardMaterial({ color: 0x5d4230 }));
+      trunk.position.y = 0.8; g.add(trunk);
+      [[2.0, 2.6], [1.55, 4.1], [1.05, 5.5]].forEach((pair, i) => {
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(pair[0], 3.0, 16), new THREE.MeshStandardMaterial({ color: [0x3e7a3c, 0x4c8a44, 0x356e35][i] }));
+        cone.position.y = pair[1]; cone.castShadow = true; g.add(cone);
+      });
+      return g;
+    });
+    const lamps = pool(24, () => {
+      const g = new THREE.Group();
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.11, 7.2, 8), new THREE.MeshStandardMaterial({ color: 0x5d666e, metalness: 0.6, roughness: 0.45 }));
+      pole.position.y = 3.6; g.add(pole);
+      return g;
+    });
+    const buildings = pool(16, (i) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(12, 16, 12), new THREE.MeshStandardMaterial({ color: [0xc9bda9, 0xaebfca, 0xd3c4ae, 0x9fb4c2][i % 4], roughness: 0.9 }));
+      m.castShadow = true; m.receiveShadow = true;
+      return m;
+    });
+
+    function place(obj, sample, lat, yawExtra) {
+      const p = RM.offsetPoint(sample, lat);
+      obj.position.set(p.x, obj.userData.baseY || 0, p.z);
+      obj.rotation.y = -sample.hd + (yawExtra || 0);
+      obj.visible = true;
+    }
+    function hideAll(list) { list.forEach((o) => { o.visible = false; }); }
+
+    function nearestSample(samples, mileage) {
+      let best = samples[0], bestD = Infinity;
+      for (const sample of samples) {
+        const d = Math.abs(sample.s - mileage);
+        if (d < bestD) { bestD = d; best = sample; }
+      }
+      return bestD < 3.2 ? best : null;
+    }
+
+    async function loadModel(name) {
+      const buf = await (await fetch("models/" + name + ".bin")).arrayBuffer();
+      const dv = new DataView(buf);
+      const hlen = dv.getUint32(0, true);
+      const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hlen)));
+      let off = 4 + hlen;
+      const qpos = new Uint16Array(buf.slice(off, off + head.nv * 3 * 2)); off += head.nv * 3 * 2;
+      const qnor = new Int8Array(buf, off, head.nv * 3); off += head.nv * 3;
+      const quv = new Uint16Array(buf.slice(off, off + head.nv * 2 * 2)); off += head.nv * 2 * 2;
+      const idx = new Uint32Array(buf.slice(off, off + head.ni * 4));
+      const pos = new Float32Array(head.nv * 3), nor = new Float32Array(head.nv * 3), uv = new Float32Array(head.nv * 2);
+      for (let i = 0; i < head.nv * 3; i++) { const a = i % 3; pos[i] = head.mn[a] + qpos[i] / 65535 * (head.mx[a] - head.mn[a]); nor[i] = qnor[i] / 127; }
+      for (let i = 0; i < head.nv * 2; i++) uv[i] = quv[i] / 65535;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
+      geo.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+      geo.setIndex(new THREE.BufferAttribute(idx, 1));
+      const tex = new THREE.TextureLoader().load("models/" + name + ".jpg");
+      tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; tex.flipY = false;
+      const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95, metalness: 0 }));
+      mesh.castShadow = true;
+      return { mesh, height: head.mx[1] - head.mn[1], length: head.mx[2] - head.mn[2], width: head.mx[0] - head.mn[0], minY: head.mn[1] };
+    }
+
+    const truck = new THREE.Group();
+    scene.add(truck);
+    const brushes = [];
+    [-1.55, 1.55].forEach((x) => {
+      const g = new THREE.Group();
+      g.position.set(x, 0.28, -0.35);
+      const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.68, 0.28, 18), new THREE.MeshStandardMaterial({ color: 0xb83a2a, roughness: 0.85 }));
+      g.add(disc);
+      truck.add(g);
+      brushes.push(g);
+    });
+    const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.19, 0.27, 12), new THREE.MeshStandardMaterial({ color: 0xff8a1e, emissive: 0xd96a00, emissiveIntensity: 0.8 }));
+    beacon.position.set(0, 2.7, -1.6);
+    truck.add(beacon);
+
+    loadModel("tanker").then(({ mesh, length, width, minY }) => {
+      const scale = 8.1 / Math.max(length, 0.2);
+      mesh.scale.setScalar(scale);
+      mesh.rotation.y = Math.PI;
+      mesh.position.set(0, -minY * scale, 0.2);
+      truck.add(mesh);
+      const half = Math.max(1.35, width * scale * 0.52);
+      brushes[0].position.x = -half;
+      brushes[1].position.x = half;
+      loadMask.remove();
+    }).catch((e) => { window.__rvErr = "tanker " + e.message; loadMask.remove(); });
+
+    loadModel("pine").then(({ mesh, height, minY }) => {
+      const k = 7.2 / Math.max(height, 0.2);
+      trees.forEach((slot, i) => {
+        const c = mesh.clone();
+        const sc = k * (0.9 + (i % 3) * 0.08);
+        c.scale.setScalar(sc);
+        c.position.set(0, -minY * sc, 0);
+        c.rotation.y = (i * 2.399) % (Math.PI * 2);
+        slot.clear();
+        slot.add(c);
+      });
+    }).catch(() => {});
+
+    try {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const envScene = new THREE.Scene();
+      envScene.add(new THREE.Mesh(skyGeo, skyMat.clone()));
+      scene.environment = pmrem.fromScene(envScene, 0.04).texture;
+    } catch (e) {}
+
+    let camMode = "前视";
+    window.__setCamMode = (m) => { camMode = m; };
+    const camDefs = {
+      "前视": [new THREE.Vector3(0, 4.8, 15.5), new THREE.Vector3(0, 1.3, -18)],
+      "后视": [new THREE.Vector3(0, 4.4, -12.5), new THREE.Vector3(0, 1.2, 10)],
+      "左视": [new THREE.Vector3(-11, 6.4, 12), new THREE.Vector3(0, 1.2, -12)],
+      "右视": [new THREE.Vector3(11, 6.4, 12), new THREE.Vector3(0, 1.2, -12)],
+    };
+    const camPos = camDefs["前视"][0].clone();
+    const camTarget = camDefs["前视"][1].clone();
+    let lastT = performance.now();
+
+    function resize() {
+      const w = host.clientWidth, h = host.clientHeight;
+      if (canvas.width !== Math.round(w * renderer.getPixelRatio()) || canvas.height !== Math.round(h * renderer.getPixelRatio())) {
+        renderer.setSize(w, h, false);
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+      }
+    }
+
+    function currentSamples() {
+      const samples = window.__routeAhead;
+      if (samples && samples.length) return samples;
+      return RM.straightSamples();
+    }
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      try {
+      const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
+      resize();
+      const samples = currentSamples();
+      writeRibbon(roadMesh, samples, -5.5, 5.5, 0.01);
+      writeRibbon(walkL, samples, -9.2, -5.7, 0.08);
+      writeRibbon(walkR, samples, 5.7, 9.2, 0.08);
+      writeRibbon(grassL, samples, -22, -9.3, -0.02);
+      writeRibbon(grassR, samples, 9.3, 22, -0.02);
+      writeRibbon(edgeL, samples, -5.15, -4.95, 0.03);
+      writeRibbon(edgeR, samples, 4.95, 5.15, 0.03);
+
+      const marks = RM.turnMarks(samples);
+      if (marks.length) {
+        const mark = marks[0].sample;
+        const cross = [];
+        for (let i = 0; i < SAMPLE_N; i++) {
+          const lat = -18 + (36 * i) / (SAMPLE_N - 1);
+          cross.push({
+            s: mark.s,
+            x: mark.x + Math.sin(mark.hd) * lat,
+            z: mark.z - Math.cos(mark.hd) * lat,
+            hd: mark.hd + Math.PI / 2,
+          });
+        }
+        writeRibbon(crossMesh, cross, -5.5, 5.5, 0.015);
+        crossMesh.visible = true;
+      } else crossMesh.visible = false;
+
+      hideAll(dashes); hideAll(rails); hideAll(curbs); hideAll(trees); hideAll(lamps); hideAll(buildings);
+      const s0 = samples[0].s;
+      const s1 = samples[samples.length - 1].s;
+      let di = 0, ri = 0, ci = 0, ti = 0, li = 0, bi = 0;
+      for (let mileage = Math.ceil(s0 / 8) * 8; mileage <= s1 && di < dashes.length; mileage += 8) {
+        const sample = nearestSample(samples, mileage);
+        if (!sample) continue;
+        place(dashes[di++], sample, -1.7, 0);
+        if (di < dashes.length) place(dashes[di++], sample, 1.7, 0);
+      }
+      for (let mileage = Math.ceil(s0 / 4) * 4; mileage <= s1; mileage += 4) {
+        const sample = nearestSample(samples, mileage);
+        if (!sample) continue;
+        const nearTurn = marks.some((m) => Math.abs(m.sample.s - mileage) < 12);
+        if (!nearTurn && ri < rails.length) { place(rails[ri++], sample, -6.35, 0); if (ri < rails.length) place(rails[ri++], sample, 6.35, 0); }
+        if (!nearTurn && ci < curbs.length) { place(curbs[ci++], sample, -5.85, 0); if (ci < curbs.length) place(curbs[ci++], sample, 5.85, 0); }
+      }
+      for (let mileage = Math.ceil(s0 / 16) * 16; mileage <= s1; mileage += 16) {
+        const sample = nearestSample(samples, mileage);
+        if (!sample || ti >= trees.length) continue;
+        const left = RM.offsetPoint(sample, -12.8);
+        const right = RM.offsetPoint(sample, 12.8);
+        if (Math.hypot(left.x - camPos.x, left.z - camPos.z) > 7.5) place(trees[ti++], sample, -12.8, 0);
+        if (ti < trees.length && Math.hypot(right.x - camPos.x, right.z - camPos.z) > 7.5) place(trees[ti++], sample, 12.8, 0);
+      }
+      for (let mileage = Math.ceil(s0 / 28) * 28; mileage <= s1 && li < lamps.length; mileage += 28) {
+        const sample = nearestSample(samples, mileage);
+        if (!sample) continue;
+        place(lamps[li++], sample, -7.1, 0);
+        if (li < lamps.length) place(lamps[li++], sample, 7.1, 0);
+      }
+      for (let mileage = Math.ceil(s0 / 36) * 36; mileage <= s1 && bi < buildings.length; mileage += 36) {
+        const sample = nearestSample(samples, mileage);
+        if (!sample) continue;
+        if (sample.d > -8 && sample.d < 28) continue;
+        const leftB = RM.offsetPoint(sample, -32);
+        const rightB = RM.offsetPoint(sample, 32);
+        const clear = (pt) => Math.hypot(pt.x - camPos.x, pt.z - camPos.z) > 26 && !samples.some((road) => Math.hypot(road.x - pt.x, road.z - pt.z) < 10);
+        if (clear(leftB)) place(buildings[bi++], sample, -32, 0);
+        if (bi < buildings.length && clear(rightB)) place(buildings[bi++], sample, 32, 0);
+      }
+
+      const v = Math.max(window.__navSpeed || 0, 0);
+      brushes.forEach((b, i) => { b.rotation.y += (v > 0.3 ? 10.5 : 0) * dt * (i ? 1 : -1); });
+      beacon.material.emissiveIntensity = 0.35 + 0.85 * Math.abs(Math.sin(now * 0.007));
+      truck.position.y = Math.sin(now * 0.021) * 0.012 * (v > 0.3 ? 1 : 0.25);
+      const def = camDefs[camMode] || camDefs["前视"];
+      camPos.lerp(def[0], 0.08);
+      camTarget.lerp(def[1], 0.08);
+      camera.position.copy(camPos);
+      camera.lookAt(camTarget);
+      renderer.render(scene, camera);
+      } catch (e) {
+        window.__rvErr = String(e && e.stack || e);
+        document.title = "RVERR " + (e && e.message || e);
+      }
+    }
+    requestAnimationFrame(animate);
+  }
+})();

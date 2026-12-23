@@ -7,6 +7,8 @@ import asyncio
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 pos = {"fix": False}
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
 
 def gps_loop():
     global pos
@@ -63,12 +65,25 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(audio)
 
+    def send_shared(self, path):
+        name = os.path.basename(path)
+        if name not in ("road-math.js", "nav-app.js"):
+            return self.send_error(404)
+        fp = os.path.join(ROOT, "shared", name)
+        data = open(fp, "rb").read()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/javascript; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_GET(self):
-        if self.path.startswith("/tts?"):
+        path = urlparse(self.path).path
+        if path == "/tts" or self.path.startswith("/tts?"):
             self.tts()
-        elif self.path == "/pos":
+        elif path == "/pos":
             p = pos
-            if p["fix"] and time.time() - p["t"] > 5:  # 数据过期
+            if p.get("fix") and time.time() - p.get("t", 0) > 5:
                 p = {"fix": False}
             body = json.dumps(p).encode()
             self.send_response(200)
@@ -76,16 +91,18 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
-        elif self.path in ("/", "/index.html"):
+        elif path in ("/", "/index.html"):
             self.path = "/index.html"
             super().do_GET()
+        elif path.startswith("/shared/"):
+            self.send_shared(path)
         else:
-            self.send_error(404)
+            super().do_GET()
 
     def log_message(self, *args):
         pass
 
-threading.Thread(target=sim_loop if "--sim" in sys.argv else gps_loop, daemon=True).start()
-here = os.path.dirname(os.path.abspath(__file__))
-print("打开 http://127.0.0.1:8000")
-ThreadingHTTPServer(("127.0.0.1", 8000), partial(Handler, directory=here)).serve_forever()
+if __name__ == "__main__":
+    threading.Thread(target=sim_loop if "--sim" in sys.argv else gps_loop, daemon=True).start()
+    print("打开 http://127.0.0.1:8000")
+    ThreadingHTTPServer(("127.0.0.1", 8000), partial(Handler, directory=HERE)).serve_forever()
