@@ -157,5 +157,6 @@ if __name__ == "__main__":
     if not os.environ.get("AMAP_KEY") or not os.environ.get("AMAP_SECURITY_CODE"):
         print("警告: 未配置 AMAP_KEY / AMAP_SECURITY_CODE，地图将无法加载。见 .env.example")
     threading.Thread(target=sim_loop if "--sim" in sys.argv else gps_loop, daemon=True).start()
-    print("打开 http://127.0.0.1:8000")
-    ThreadingHTTPServer(("127.0.0.1", 8000), partial(Handler, directory=HERE)).serve_forever()
+    host = os.environ.get("NAV_HOST", "127.0.0.1")
+    print(f"打开 http://{host}:8000")
+    ThreadingHTTPServer((host, 8000), partial(Handler, directory=HERE)).serve_forever()
