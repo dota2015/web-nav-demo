@@ -1242,26 +1242,8 @@
     beacon.position.set(0, 2.7, -1.6);
     truck.add(beacon);
 
-    const tireMat = new THREE.MeshStandardMaterial({ color: 0x12171b, roughness: 0.86, metalness: 0.05 });
-    const hubMat = new THREE.MeshStandardMaterial({ color: 0x9aa6ad, roughness: 0.42, metalness: 0.72 });
-    const wheelGeo = new THREE.CylinderGeometry(0.58, 0.58, 0.34, 20);
-    wheelGeo.rotateZ(Math.PI / 2);
-    const hubGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.36, 16);
-    hubGeo.rotateZ(Math.PI / 2);
-    const wheels = [];
     const lampMat = new THREE.MeshStandardMaterial({ color: 0xffe7b0, emissive: 0xffb84d, emissiveIntensity: 1.8 });
     const brakeMat = new THREE.MeshStandardMaterial({ color: 0xff3028, emissive: 0x991b15, emissiveIntensity: 0.9 });
-    const addWheel = (x, z) => {
-      const wheel = new THREE.Mesh(wheelGeo, tireMat);
-      wheel.position.set(x, 0.56, z);
-      wheel.castShadow = true;
-      truck.add(wheel);
-      wheels.push(wheel);
-      const hub = new THREE.Mesh(hubGeo, hubMat);
-      hub.position.copy(wheel.position);
-      hub.castShadow = true;
-      truck.add(hub);
-    };
     [-1.05, 1.05].forEach((x) => {
       const headlamp = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 8), lampMat);
       headlamp.position.set(x, 1.0, -3.9);
@@ -1285,9 +1267,6 @@
       const half = Math.max(1.35, width * scale * 0.52);
       brushes[0].position.x = -half;
       brushes[1].position.x = half;
-      const axle = Math.max(1.65, length * scale * 0.28);
-      const wheelX = Math.max(1.05, half * 0.82);
-      [-axle, axle].forEach((z) => { addWheel(-wheelX, z); addWheel(wheelX, z); });
       loadMask.remove();
     }).catch((e) => { window.__rvErr = "tanker " + e.message; loadMask.remove(); });
 
@@ -1431,9 +1410,7 @@
 
       const v = Math.max(window.__navSpeed || 0, 0);
       brushes.forEach((b, i) => { b.rotation.y += (v > 0.3 ? 10.5 : 0) * dt * (i ? 1 : -1); });
-      wheels.forEach((wheel) => { wheel.rotation.x -= v * dt / 0.58; });
       beacon.material.emissiveIntensity = 0.35 + 0.85 * Math.abs(Math.sin(now * 0.007));
-      truck.position.y = Math.sin(now * 0.021) * 0.012 * (v > 0.3 ? 1 : 0.25);
       let desiredPos, desiredTarget;
       if (freeOrbit) {
         const horizontal = orbitDistance * Math.cos(orbitPitch);
