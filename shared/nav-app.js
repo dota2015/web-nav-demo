@@ -1245,7 +1245,7 @@
     }
 
     async function loadModel(name) {
-      const buf = await (await fetch("models/" + name + ".bin")).arrayBuffer();
+      const buf = await (await fetch("models/" + name + ".bin?v=vehiclefix")).arrayBuffer();
       const dv = new DataView(buf);
       const hlen = dv.getUint32(0, true);
       const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hlen)));
@@ -1288,15 +1288,6 @@
     contactShadow.position.y = 0.018;
     contactShadow.renderOrder = 1;
     truck.add(contactShadow);
-    const brushes = [];
-    [-1.55, 1.55].forEach((x) => {
-      const g = new THREE.Group();
-      g.position.set(x, 0.28, -0.35);
-      const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.68, 0.28, 18), new THREE.MeshStandardMaterial({ color: 0xb83a2a, roughness: 0.85 }));
-      g.add(disc);
-      truck.add(g);
-      brushes.push(g);
-    });
     const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.19, 0.27, 12), new THREE.MeshStandardMaterial({ color: 0xff8a1e, emissive: 0xd96a00, emissiveIntensity: 0.8 }));
     beacon.position.set(0, 2.7, -1.6);
     truck.add(beacon);
@@ -1323,9 +1314,6 @@
         mesh.material.envMapIntensity = 0.8;
       }
       truck.add(mesh);
-      const half = Math.max(1.35, width * scale * 0.52);
-      brushes[0].position.x = -half;
-      brushes[1].position.x = half;
       loadMask.remove();
     }).catch((e) => { window.__rvErr = "tanker " + e.message; loadMask.remove(); });
 
@@ -1472,7 +1460,6 @@
       updateCross(route, carS, carHead);
 
       const v = Math.max(window.__navSpeed || 0, 0);
-      brushes.forEach((b, i) => { b.rotation.y += (v > 0.3 ? 10.5 : 0) * dt * (i ? 1 : -1); });
       beacon.material.emissiveIntensity = 0.35 + 0.85 * Math.abs(Math.sin(now * 0.007));
       let desiredPos, desiredTarget;
       if (freeOrbit) {
