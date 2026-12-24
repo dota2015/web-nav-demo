@@ -20,7 +20,7 @@
     <div id="shift"><span class="time">07:00~17:00</span><span class="badge">全天班</span><span id="appVer" aria-label="版本号">v1.1.1 (build 20261223-navfix)</span></div>
     <div id="stats">⚑ <span id="statKm">0.00</span> 公里&nbsp; <span id="statHr">0.00</span> 小时&nbsp; <span id="statPct">0.00%</span></div>
     <div id="taskname">作业路线</div>
-    <div id="search" class="card"><input id="q" placeholder="搜索目的地"><button id="go">导航</button></div>
+    <div id="search" class="card"><input id="q" placeholder="搜索目的地" autocomplete="off"><button id="go">导航</button><div id="suggestions" aria-label="搜索候选"></div></div>
     <div id="map"></div>
     <div id="leftfoot"><span style="color:#ff6b5c;font-weight:700">⏻ 退出</span><span id="remain">-- 公里 <b>--</b></span></div>
     <div id="bar" class="card">
@@ -42,6 +42,7 @@
       <button data-v="后视">∪<br>后视</button>
       <button data-v="左视">▭<br>左视</button>
       <button data-v="右视">▭<br>右视</button>
+      <button data-v="自由">✥<br>自由</button>
     </div>
     <div id="tools" class="card">
       <button id="traffic">路况</button>

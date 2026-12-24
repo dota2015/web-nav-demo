@@ -215,6 +215,7 @@
     let pos = [116.397428, 39.90923], head = 0, speed = 0;
     let route = null, dest = null, s = 0, target = 0, sim = false, follow = true;
     let off = 0, planning = false, hasFix = false, last = performance.now(), pendingSim = false;
+    let waitingDestination = null, lastGpsPoint = null;
     let joined = false, rerouteState = { fails: 0, nextAt: 0, lastSayAt: 0 };
     let lastHudAt = 0, lastJunctionAt = 0, lastZoom = 0, followUi = null;
     let lastGuide = { st: null, left: 0 };
@@ -232,6 +233,13 @@
     function plan(to, rerouting) {
       if (planning) return;
       if (rerouting && NL && !NL.canAttemptReroute(Date.now(), rerouteState)) return;
+      if (!rerouting && CFG.locate === "geolocation" && !hasFix && !pendingSim) {
+        dest = to;
+        waitingDestination = to;
+        $("tip").textContent = "正在获取当前位置…";
+        $("eta").textContent = "请允许浏览器使用位置后开始导航";
+        return;
+      }
       planning = true; dest = to;
       driving.search(pos, to, (status, result) => {
         planning = false;
@@ -271,6 +279,11 @@
         RM.buildScenery(route);
         window.__navRoute = route;
         s = target = 0; off = 0;
+        // A newly planned route defines the initial 3D frame. Without this,
+        // the world keeps the previous heading until movement starts.
+        pos = RM.pointAt(route, 0);
+        head = RM.headingAt(route, 0);
+        route.headingReady = true;
         casing.setPath(pts); casing.setMap(map); line.setPath(pts); line.setMap(map);
         if (jline) jline.setPath(pts);
         follow = true;
@@ -520,15 +533,29 @@
     requestAnimationFrame(frame);
     setInterval(() => { if (performance.now() - last > 600) frame(performance.now()); }, 300);
 
-    function onGps(g) {
+    function onGps(g, error) {
       if (sim) return;
       hasFix = g.fix;
-      if (!g.fix) { speed = 0; $("eta").textContent = "GPS 无定位信号"; return; }
+      if (!g.fix) {
+        speed = 0;
+        const message = error && error.code === 1 ? "请允许浏览器使用位置" : error && error.code === 2 ? "暂时无法获取位置" : "GPS 无定位信号";
+        $("eta").textContent = message;
+        return;
+      }
       const p = toGcj(g.lon, g.lat);
       speed = g.speed || 0;
+      const movedHead = lastGpsPoint && meters(lastGpsPoint, p) > 2 ? bearing(lastGpsPoint, p) : null;
+      if (Number.isFinite(g.heading) && g.heading >= 0) head = g.heading;
+      else if (movedHead != null && speed > 1.5) head = movedHead;
+      lastGpsPoint = p;
       if (!route) {
-        if (speed > 1.5) head = bearing(pos, p);
         pos = p;
+        if (waitingDestination) {
+          const next = waitingDestination;
+          waitingDestination = null;
+          plan(next);
+        }
+        $("eta").textContent = "已获取当前位置，请选择目的地";
       } else {
         const m = snap(p);
         const ev = NL
@@ -560,11 +587,17 @@
       poll();
     } else if (navigator.geolocation) {
       navigator.geolocation.watchPosition(
-        (p) => onGps({ fix: true, lat: p.coords.latitude, lon: p.coords.longitude, speed: p.coords.speed || 0 }),
-        () => onGps({ fix: false }),
-        { enableHighAccuracy: true, maximumAge: 1000 },
+        (p) => onGps({
+          fix: true,
+          lat: p.coords.latitude,
+          lon: p.coords.longitude,
+          speed: p.coords.speed || 0,
+          heading: p.coords.heading,
+        }),
+        (error) => onGps({ fix: false }, error),
+        { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 },
       );
-    } else $("eta").textContent = "浏览器不支持定位";
+    } else $("eta").textContent = "浏览器不支持定位，可使用模拟行驶";
 
     map.on("click", (e) => { sim = false; speed = 0; $("sim").textContent = "模拟行驶"; plan([e.lnglat.lng, e.lnglat.lat]); });
     map.on("dragstart", () => { follow = false; carHud.classList.remove("show"); car.show(); });
@@ -584,11 +617,75 @@
       else { satLayer.setMap(null); map.setMapStyle("amap://styles/darkblue"); }
     };
     const placeSearch = new AMap.PlaceSearch({ city: "全国" });
+    const autoComplete = new AMap.AutoComplete({ city: "全国" });
+    const suggestionBox = $("suggestions");
+    let suggestionTips = [];
+    const escapeHtml = (value) => String(value == null ? "" : value).replace(/[&<>"']/g, (char) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+    }[char]));
+    const hideSuggestions = () => {
+      if (!suggestionBox) return;
+      suggestionBox.classList.remove("show");
+      suggestionBox.innerHTML = "";
+      suggestionTips = [];
+    };
+    const tipLocation = (tip) => {
+      if (!tip || !tip.location) return null;
+      const lng = typeof tip.location.getLng === "function" ? tip.location.getLng() : tip.location.lng;
+      const lat = typeof tip.location.getLat === "function" ? tip.location.getLat() : tip.location.lat;
+      return Number.isFinite(Number(lng)) && Number.isFinite(Number(lat)) ? [Number(lng), Number(lat)] : null;
+    };
+    const chooseTip = (tip) => {
+      if (!tip) return;
+      $("q").value = tip.name || $("q").value;
+      hideSuggestions();
+      const location = tipLocation(tip);
+      if (location) {
+        sim = false; speed = 0; $("sim").textContent = "模拟行驶";
+        plan(location);
+        return;
+      }
+      placeSearch.search(tip.name || $("q").value, (status, result) => {
+        const poi = result && result.poiList && result.poiList.pois && result.poiList.pois[0];
+        const location = tipLocation(poi);
+        if (status === "complete" && location) plan(location);
+        else $("tip").textContent = "没找到这个地点";
+      });
+    };
+    const renderSuggestions = (tips) => {
+      if (!suggestionBox) return;
+      suggestionTips = (tips || []).filter((tip) => tip && tip.name).slice(0, 6);
+      suggestionBox.innerHTML = suggestionTips.map((tip, i) => (
+        `<button type="button" data-suggestion="${i}"><b>${escapeHtml(tip.name)}</b><small>${escapeHtml(tip.district || tip.address || "")}</small></button>`
+      )).join("");
+      suggestionBox.classList.toggle("show", suggestionTips.length > 0);
+      suggestionBox.querySelectorAll("button").forEach((button) => {
+        button.onclick = () => chooseTip(suggestionTips[Number(button.dataset.suggestion)]);
+      });
+    };
+    $("q").oninput = () => {
+      const value = $("q").value.trim();
+      if (!value) { hideSuggestions(); return; }
+      autoComplete.search(value, (status, result) => {
+        if (status === "complete") renderSuggestions(result && result.tips);
+        else hideSuggestions();
+      });
+    };
+    $("q").onfocus = () => {
+      if ($("q").value.trim()) autoComplete.search($("q").value.trim(), (status, result) => {
+        if (status === "complete") renderSuggestions(result && result.tips);
+      });
+    };
+    document.addEventListener("click", (event) => {
+      if (!$("search").contains(event.target)) hideSuggestions();
+    });
     const doSearch = () => {
       const kw = $("q").value.trim(); if (!kw) return;
+      hideSuggestions();
       placeSearch.search(kw, (status, result) => {
         const poi = result && result.poiList && result.poiList.pois && result.poiList.pois[0];
-        if (status === "complete" && poi) { sim = false; plan([poi.location.lng, poi.location.lat]); }
+        const location = tipLocation(poi);
+        if (status === "complete" && location) { sim = false; speed = 0; $("sim").textContent = "模拟行驶"; plan(location); }
         else $("tip").textContent = "没找到这个地点";
       });
     };
@@ -639,7 +736,7 @@
     catch (e) { canvas.remove(); return; }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.02;
@@ -674,7 +771,18 @@
         if (srgb) t.colorSpace = THREE.SRGBColorSpace;
         return t;
       };
-      return new THREE.MeshStandardMaterial({ map: load("Diffuse", true), normalMap: load("nor_gl"), roughnessMap: load("Rough"), roughness: 1, metalness: 0 });
+      const diffuse = load("Diffuse", true);
+      const normal = load("nor_gl");
+      const roughness = load("Rough");
+      // The source asphalt scan has long cracks along its vertical axis. Turn
+      // the maps across the lane so they do not become continuous road streaks.
+      if (name === "asphalt") {
+        [diffuse, normal, roughness].forEach((texture) => {
+          texture.center.set(0.5, 0.5);
+          texture.rotation = Math.PI / 2;
+        });
+      }
+      return new THREE.MeshStandardMaterial({ map: diffuse, normalMap: normal, roughnessMap: roughness, roughness: 0.88, metalness: 0 });
     }
     const asphaltMat = pbr("asphalt", 2, 18);
     const grassMat = pbr("grass", 8, 18);
@@ -1065,15 +1173,40 @@
     beacon.position.set(0, 2.7, -1.6);
     truck.add(beacon);
 
+    const tireMat = new THREE.MeshStandardMaterial({ color: 0x12171b, roughness: 0.86, metalness: 0.05 });
+    const hubMat = new THREE.MeshStandardMaterial({ color: 0x9aa6ad, roughness: 0.42, metalness: 0.72 });
+    const wheelGeo = new THREE.CylinderGeometry(0.58, 0.58, 0.34, 20);
+    wheelGeo.rotateZ(Math.PI / 2);
+    const hubGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.36, 16);
+    hubGeo.rotateZ(Math.PI / 2);
+    const addWheel = (x, z) => {
+      const wheel = new THREE.Mesh(wheelGeo, tireMat);
+      wheel.position.set(x, 0.56, z);
+      wheel.castShadow = true;
+      truck.add(wheel);
+      const hub = new THREE.Mesh(hubGeo, hubMat);
+      hub.position.copy(wheel.position);
+      hub.castShadow = true;
+      truck.add(hub);
+    };
+
     loadModel("tanker").then(({ mesh, length, width, minY }) => {
       const scale = 8.1 / Math.max(length, 0.2);
       mesh.scale.setScalar(scale);
       mesh.rotation.y = Math.PI;
       mesh.position.set(0, -minY * scale, 0.2);
+      if (mesh.material) {
+        mesh.material.roughness = 0.62;
+        mesh.material.metalness = 0.16;
+        mesh.material.envMapIntensity = 0.8;
+      }
       truck.add(mesh);
       const half = Math.max(1.35, width * scale * 0.52);
       brushes[0].position.x = -half;
       brushes[1].position.x = half;
+      const axle = Math.max(1.65, length * scale * 0.28);
+      const wheelX = Math.max(1.05, half * 0.82);
+      [-axle, axle].forEach((z) => { addWheel(-wheelX, z); addWheel(wheelX, z); });
       loadMask.remove();
     }).catch((e) => { window.__rvErr = "tanker " + e.message; loadMask.remove(); });
 
@@ -1094,7 +1227,25 @@
     } catch (e) {}
 
     let camMode = "前视";
-    window.__setCamMode = (m) => { camMode = m; };
+    let freeOrbit = false;
+    let orbitYaw = 0;
+    let orbitPitch = 0.18;
+    let orbitDistance = 18;
+    let orbitDragging = false;
+    let orbitPointerX = 0;
+    let orbitPointerY = 0;
+    const activateViewButton = (mode) => {
+      document.querySelectorAll("#views button").forEach((button) => button.classList.toggle("on", button.dataset.v === mode));
+    };
+    window.__setCamMode = (m) => {
+      camMode = m;
+      freeOrbit = m === "自由";
+      if (freeOrbit) {
+        orbitYaw = 0;
+        orbitPitch = 0.18;
+        orbitDistance = 18;
+      }
+    };
     const camDefs = {
       "前视": [new THREE.Vector3(0, 4.8, 15.5), new THREE.Vector3(0, 1.3, -18)],
       "后视": [new THREE.Vector3(0, 4.4, -12.5), new THREE.Vector3(0, 1.2, 10)],
@@ -1104,6 +1255,39 @@
     const camPos = camDefs["前视"][0].clone();
     const camTarget = camDefs["前视"][1].clone();
     let lastT = performance.now();
+
+    canvas.style.touchAction = "none";
+    canvas.addEventListener("pointerdown", (event) => {
+      orbitDragging = true;
+      orbitPointerX = event.clientX;
+      orbitPointerY = event.clientY;
+      canvas.setPointerCapture(event.pointerId);
+      freeOrbit = true;
+      camMode = "自由";
+      activateViewButton("自由");
+    });
+    canvas.addEventListener("pointermove", (event) => {
+      if (!orbitDragging) return;
+      const dx = event.clientX - orbitPointerX;
+      const dy = event.clientY - orbitPointerY;
+      orbitPointerX = event.clientX;
+      orbitPointerY = event.clientY;
+      orbitYaw += dx * 0.008;
+      orbitPitch = Math.max(-0.28, Math.min(0.95, orbitPitch + dy * 0.006));
+    });
+    const endOrbitDrag = (event) => {
+      orbitDragging = false;
+      if (event && canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+    };
+    canvas.addEventListener("pointerup", endOrbitDrag);
+    canvas.addEventListener("pointercancel", endOrbitDrag);
+    canvas.addEventListener("wheel", (event) => {
+      event.preventDefault();
+      freeOrbit = true;
+      camMode = "自由";
+      activateViewButton("自由");
+      orbitDistance = Math.max(9, Math.min(34, orbitDistance * Math.exp(event.deltaY * 0.001)));
+    }, { passive: false });
 
     function resize() {
       const w = host.clientWidth, h = host.clientHeight;
@@ -1168,9 +1352,22 @@
       brushes.forEach((b, i) => { b.rotation.y += (v > 0.3 ? 10.5 : 0) * dt * (i ? 1 : -1); });
       beacon.material.emissiveIntensity = 0.35 + 0.85 * Math.abs(Math.sin(now * 0.007));
       truck.position.y = Math.sin(now * 0.021) * 0.012 * (v > 0.3 ? 1 : 0.25);
-      const def = camDefs[camMode] || camDefs["前视"];
-      camPos.lerp(def[0], 0.08);
-      camTarget.lerp(def[1], 0.08);
+      let desiredPos, desiredTarget;
+      if (freeOrbit) {
+        const horizontal = orbitDistance * Math.cos(orbitPitch);
+        desiredPos = new THREE.Vector3(
+          Math.sin(orbitYaw) * horizontal,
+          1.35 + Math.sin(orbitPitch) * orbitDistance,
+          Math.cos(orbitYaw) * horizontal,
+        );
+        desiredTarget = new THREE.Vector3(0, 1.25, 0);
+      } else {
+        const def = camDefs[camMode] || camDefs["前视"];
+        desiredPos = def[0];
+        desiredTarget = def[1];
+      }
+      camPos.lerp(desiredPos, 0.08);
+      camTarget.lerp(desiredTarget, 0.08);
       camera.position.copy(camPos);
       camera.lookAt(camTarget);
       renderer.render(scene, camera);
