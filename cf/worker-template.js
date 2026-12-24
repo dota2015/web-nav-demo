@@ -1,5 +1,4 @@
 const HTML = __HTML__;
-const SPLAT = __SPLAT__;
 const IMGS = __IMGS__;
 const VID = __VID__;
 const THREEJS = __THREE__;
@@ -95,9 +94,6 @@ export default {
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
       return new Response(bytes, { headers: { "Content-Type": "video/mp4", "Cache-Control": "public, max-age=86400" } });
-    }
-    if (u.pathname === "/splat" || u.pathname === "/splat.html") {
-      return new Response(SPLAT, { headers: { "Content-Type": "text/html; charset=utf-8" } });
     }
     if (u.pathname === "/" || u.pathname === "/index.html") {
       return new Response(HTML, { headers: { "Content-Type": "text/html; charset=utf-8" } });

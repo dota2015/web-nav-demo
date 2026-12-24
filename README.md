@@ -2,10 +2,14 @@
 
 Linux 车机导航 demo：高德 JS API 2.0 导航（左栏地图/引导/路口放大）+ Three.js 清扫车作业引导 3D 场景（右侧）。
 
-- `shared/`：`cf/` 与 `local/` 共用的导航、3D 道路、语音逻辑、界面样式和静态素材。定位源由页面配置区分：Cloudflare 版用浏览器 `geolocation`，本地版轮询 `/pos`。
-- `cf/`：Cloudflare Worker 版。`python3 cf/build.py` 按仓库相对路径生成 `cf/worker.js`，`deploy.py` 部署。
-- `cf/splat.html`：高斯泼溅实景演示页（`/splat`）。
-- `local/`：本地版。`python3 local/server.py` 读 gpsd，提供 `/pos` 与 `/tts`，并从 `shared/` 返回页面静态资源。
+## 架构与版本说明
+
+仓库只有一套导航应用源码，`shared/` 是唯一的功能实现，包含导航、3D 道路、语音、样式和素材。目录中的两个运行目标用于不同场景：
+
+- `local/` 是开发与 GPS 实机调试入口。`python3 local/server.py` 读取 gpsd，提供 `/pos`、`/tts` 和静态资源。
+- `cf/` 是生产发布入口。`cf/index.html` 引用同一套 `shared/` 代码，`python3 cf/build.py` 将页面和资源打包成被 `.gitignore` 忽略的 `cf/worker.js`，再由 `cf/deploy.py` 发布到 Cloudflare Worker。
+
+因此 `local` 与 `cf` 不是两套产品，也不是两个代码版本。它们只在定位来源和静态资源服务方式上不同。`shared/version.js` 中的版本号只是页面显示的构建标识，修改后由本地页和 Cloudflare 构建共同使用。
 
 手机请横屏使用；竖屏会提示旋转设备。
 

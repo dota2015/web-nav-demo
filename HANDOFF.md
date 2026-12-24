@@ -2,14 +2,13 @@
 
 仓库：https://github.com/dota2015/web-nav-demo
 线上：https://nav.randcode.com （Cloudflare Worker `gps-nav`，自定义域名）
-实景演示页：https://nav.randcode.com/splat
 
 ## 目标
 Linux 车机导航 demo，个人学习/演示、非商用。版式照清扫车作业引导系统：左栏班次/统计/小地图/剩余里程/ETA/模拟行驶；右栏速度圈、清扫状态、引导卡、视角切换、路况/卫星/语音、进度条、底部工具栏。
 
 ## 结构
 - `shared/`：`cf/` 与 `local/` 共用。`nav-app.js` 导航与 3D，`nav-logic.js` 偏航/进度纯逻辑，`nav.css` 界面样式，`road-math.js`，`tts-gec.mjs`，以及 `img/`、`tex/`、`models/`、`three.min.js`、`surround.mp4`。
-- `cf/`：Cloudflare Worker 版。`index.html`、`splat.html`、`worker-template.js`、`build.py`（从 `shared/` 内嵌页面与素材生成 `worker.js`）、`deploy.py`。
+- `cf/`：Cloudflare Worker 生产入口。`index.html`、`worker-template.js`、`build.py`（从 `shared/` 内嵌页面与素材生成 `worker.js`）、`deploy.py`。
 - `local/`：本地版。`server.py` 读 gpsd 或 `--sim`，提供 `/pos`、`/tts`、`/config.js`，静态页在 `local/`，素材从 `shared/` 读取。
 
 手机只支持横屏。竖屏显示「请横屏使用」遮罩，转到横屏后自动消失并触发地图与 Three.js resize。桌面端保持左右分栏。

@@ -34,10 +34,8 @@ for f in sorted(glob.glob(os.path.join(SHARED, "tex", "*.jpg"))):
 for f in sorted(glob.glob(os.path.join(SHARED, "models", "*.bin"))) + sorted(glob.glob(os.path.join(SHARED, "models", "*.jpg"))):
     imgs["/models/" + os.path.basename(f)] = base64.b64encode(open(f, "rb").read()).decode()
 vid = base64.b64encode(open(os.path.join(SHARED, "surround.mp4"), "rb").read()).decode()
-splat = read(os.path.join(CF, "splat.html"))
 worker = (
     gec + "\n" + tpl
-    .replace("__SPLAT__", json.dumps(splat))
     .replace("__HTML__", json.dumps(html))
     .replace("__IMGS__", json.dumps(imgs))
     .replace("__VID__", json.dumps(vid))
