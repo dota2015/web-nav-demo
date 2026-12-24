@@ -19,7 +19,7 @@ node tests/test_nav_logic.mjs
 node tests/test_secrets.mjs
 ```
 
-Build the Worker bundle with `python3 cf/build.py`. For local browser work, copy `.env.example` to `.env`, set `AMAP_KEY` and `AMAP_SECURITY_CODE`, then run `python3 local/server.py --sim` and open `http://127.0.0.1:8000`. Omit `--sim` to read from gpsd. Deploy only after rebuilding with `python3 cf/deploy.py` and confirming the required Cloudflare credentials are available.
+Build the Worker bundle with `python3 cf/build.py`. For local browser work, copy `.env.example` to `.env`, set `AMAP_KEY` and `AMAP_SECURITY_CODE`, then run `python3 local/server.py` and open `http://127.0.0.1:8000`. The local server reads position data from gpsd. Deploy only after rebuilding with `python3 cf/deploy.py` and confirming the required Cloudflare credentials are available.
 
 ## Coding Style & Naming Conventions
 
