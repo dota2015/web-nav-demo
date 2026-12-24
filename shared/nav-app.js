@@ -754,6 +754,21 @@
     });
     scene.add(new THREE.Mesh(skyGeo, skyMat));
     scene.fog = new THREE.FogExp2(0xdcc7ae, 0.0042);
+    let qualityMode = localStorage.getItem("nav-quality") || "auto";
+    const qualityButton = document.getElementById("quality");
+    const applyQuality = () => {
+      const low = qualityMode === "low" || (qualityMode === "auto" && window.innerWidth < 900);
+      renderer.setPixelRatio(low ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
+      renderer.shadowMap.enabled = !low;
+      scene.fog.density = low ? 0.0055 : 0.0042;
+      if (qualityButton) qualityButton.textContent = low ? "流畅" : qualityMode === "high" ? "高画质" : "自动";
+    };
+    if (qualityButton) qualityButton.onclick = () => {
+      qualityMode = qualityMode === "auto" ? "high" : qualityMode === "high" ? "low" : "auto";
+      localStorage.setItem("nav-quality", qualityMode);
+      applyQuality();
+    };
+    window.addEventListener("resize", applyQuality);
     const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 900);
     scene.add(new THREE.HemisphereLight(0xd8ecff, 0x54604c, 0.85));
     const sun = new THREE.DirectionalLight(0xffd9a8, 2.6);
@@ -762,6 +777,7 @@
     Object.assign(sun.shadow.camera, { left: -30, right: 30, top: 34, bottom: -30, near: 5, far: 150 });
     sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
     scene.add(sun);
+    applyQuality();
 
     const tl = new THREE.TextureLoader();
     function pbr(name, rx, ry) {
@@ -841,6 +857,13 @@
     const railR2 = makeRibbon(railMat);
     const curbL = makeRibbon(curbMat);
     const curbR = makeRibbon(curbMat);
+    const detailRoot = new THREE.Group();
+    world.add(detailRoot);
+    const detailMaterials = {
+      stop: new THREE.MeshStandardMaterial({ color: 0xf4f5ef, roughness: 0.72, transparent: true, opacity: 0.92 }),
+      crosswalk: new THREE.MeshStandardMaterial({ color: 0xf4f5ef, roughness: 0.72, transparent: true, opacity: 0.85 }),
+      arrow: new THREE.MeshStandardMaterial({ color: 0xe7edf0, roughness: 0.65, transparent: true, opacity: 0.9 }),
+    };
 
     function makeLaneTexture() {
       const canvas = document.createElement("canvas");
@@ -848,21 +871,21 @@
       canvas.height = 256;
       const g = canvas.getContext("2d");
       g.clearRect(0, 0, 256, 256);
+      const laneLayout = RM.laneLayout();
       const uOf = (lat) => ((lat + RM.ROAD_HALF) / (RM.ROAD_HALF * 2)) * 256;
       g.fillStyle = "#e9edee";
       const band = (lat, half) => {
         const x0 = uOf(lat - half), x1 = uOf(lat + half);
         g.fillRect(x0, 0, Math.max(2, x1 - x0), 256);
       };
-      band(-5.05, 0.11);
-      band(5.05, 0.11);
+      band(-(laneLayout.roadHalf - laneLayout.edge), 0.11);
+      band(laneLayout.roadHalf - laneLayout.edge, 0.11);
       const dashH = 256 * (2.8 / 8);
       const dashBand = (lat, half) => {
         const x0 = uOf(lat - half), x1 = uOf(lat + half);
         g.fillRect(x0, 0, Math.max(2, x1 - x0), dashH);
       };
-      dashBand(-RM.LANE_LAT, 0.09);
-      dashBand(RM.LANE_LAT, 0.09);
+      laneLayout.lanes.forEach((lane) => dashBand(lane.center, 0.09));
       const tex = new THREE.CanvasTexture(canvas);
       tex.wrapS = THREE.ClampToEdgeWrapping;
       tex.wrapT = THREE.RepeatWrapping;
@@ -942,6 +965,51 @@
         mesh.geometry.attributes.normal.needsUpdate = true;
       }
       mesh.geometry.computeBoundingSphere();
+    }
+
+    function clearRouteDetails() {
+      while (detailRoot.children.length) {
+        const child = detailRoot.children.pop();
+        if (child.geometry && child.userData.ownGeometry) child.geometry.dispose();
+      }
+    }
+
+    function addRoadDetails(samples) {
+      clearRouteDetails();
+      const details = RM.routeDetails(samples);
+      for (const detail of details) {
+        const sample = detail.sample;
+        const heading = sample.hd || 0;
+        const stop = new THREE.Mesh(new THREE.BoxGeometry(10.2, 0.035, 0.16), detailMaterials.stop);
+        stop.position.set(sample.x, 0.045, sample.z);
+        stop.rotation.y = -heading;
+        stop.userData.ownGeometry = true;
+        detailRoot.add(stop);
+        if (detail.crosswalk) {
+          for (let i = -2; i <= 2; i++) {
+            const stripe = new THREE.Mesh(new THREE.BoxGeometry(10.2, 0.032, 0.32), detailMaterials.crosswalk);
+            stripe.position.set(sample.x + Math.cos(heading) * i * 0.7, 0.048, sample.z + Math.sin(heading) * i * 0.7);
+            stripe.rotation.y = -heading;
+            stripe.userData.ownGeometry = true;
+            detailRoot.add(stripe);
+          }
+        }
+        const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.42, 1.55, 3), detailMaterials.arrow);
+        arrow.rotation.set(-Math.PI / 2, 0, heading + (detail.turn > 0 ? Math.PI / 2 : -Math.PI / 2));
+        arrow.position.set(sample.x, 0.052, sample.z - 3.5);
+        arrow.userData.ownGeometry = true;
+        detailRoot.add(arrow);
+        const signPoint = RM.offsetPoint(sample, 8.6);
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.065, 2.8, 8), detailMaterials.stop);
+        post.position.set(signPoint.x, 1.4, signPoint.z);
+        post.userData.ownGeometry = true;
+        detailRoot.add(post);
+        const sign = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.72, 0.08), detailMaterials.arrow);
+        sign.position.set(signPoint.x, 2.55, signPoint.z);
+        sign.rotation.y = -heading;
+        sign.userData.ownGeometry = true;
+        detailRoot.add(sign);
+      }
     }
 
     const dummy = new THREE.Object3D();
@@ -1096,6 +1164,7 @@
       writeProfile(railR2, samples, RM.RAIL_LAT, 0.045, 0.34, 0.5);
       writeProfile(curbL, samples, -RM.CURB_LAT, 0.21, 0.02, 0.24);
       writeProfile(curbR, samples, RM.CURB_LAT, 0.21, 0.02, 0.24);
+      addRoadDetails(samples);
     }
 
     function applyWorldPose(route, carS, carHead) {
@@ -1179,16 +1248,28 @@
     wheelGeo.rotateZ(Math.PI / 2);
     const hubGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.36, 16);
     hubGeo.rotateZ(Math.PI / 2);
+    const wheels = [];
+    const lampMat = new THREE.MeshStandardMaterial({ color: 0xffe7b0, emissive: 0xffb84d, emissiveIntensity: 1.8 });
+    const brakeMat = new THREE.MeshStandardMaterial({ color: 0xff3028, emissive: 0x991b15, emissiveIntensity: 0.9 });
     const addWheel = (x, z) => {
       const wheel = new THREE.Mesh(wheelGeo, tireMat);
       wheel.position.set(x, 0.56, z);
       wheel.castShadow = true;
       truck.add(wheel);
+      wheels.push(wheel);
       const hub = new THREE.Mesh(hubGeo, hubMat);
       hub.position.copy(wheel.position);
       hub.castShadow = true;
       truck.add(hub);
     };
+    [-1.05, 1.05].forEach((x) => {
+      const headlamp = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 8), lampMat);
+      headlamp.position.set(x, 1.0, -3.9);
+      truck.add(headlamp);
+      const brake = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 8), brakeMat);
+      brake.position.set(x, 1.0, 3.9);
+      truck.add(brake);
+    });
 
     loadModel("tanker").then(({ mesh, length, width, minY }) => {
       const scale = 8.1 / Math.max(length, 0.2);
@@ -1350,6 +1431,7 @@
 
       const v = Math.max(window.__navSpeed || 0, 0);
       brushes.forEach((b, i) => { b.rotation.y += (v > 0.3 ? 10.5 : 0) * dt * (i ? 1 : -1); });
+      wheels.forEach((wheel) => { wheel.rotation.x -= v * dt / 0.58; });
       beacon.material.emissiveIntensity = 0.35 + 0.85 * Math.abs(Math.sin(now * 0.007));
       truck.position.y = Math.sin(now * 0.021) * 0.012 * (v > 0.3 ? 1 : 0.25);
       let desiredPos, desiredTarget;
@@ -1363,8 +1445,15 @@
         desiredTarget = new THREE.Vector3(0, 1.25, 0);
       } else {
         const def = camDefs[camMode] || camDefs["前视"];
-        desiredPos = def[0];
-        desiredTarget = def[1];
+        if (camMode === "前视") {
+          const curve = route ? Math.min(1, Math.abs(RM.curvatureAt(route, carS)) * 12) : 0;
+          const lookAhead = 18 + Math.min(8, v * 0.35);
+          desiredPos = new THREE.Vector3(0, 4.8 + curve * 0.8, 15.5 + Math.min(4, v * 0.12));
+          desiredTarget = new THREE.Vector3(0, 1.3 + curve * 0.25, -lookAhead);
+        } else {
+          desiredPos = def[0];
+          desiredTarget = def[1];
+        }
       }
       camPos.lerp(desiredPos, 0.08);
       camTarget.lerp(desiredTarget, 0.08);

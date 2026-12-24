@@ -366,6 +366,28 @@
     return kept;
   }
 
+  function laneLayout(roadHalf) {
+    const half = roadHalf == null ? ROAD_HALF : roadHalf;
+    const laneWidth = Math.max(2.7, Math.min(3.6, half * 0.92));
+    return {
+      roadHalf: half,
+      laneWidth,
+      lanes: [
+        { center: -laneWidth * 0.5, direction: "forward" },
+        { center: laneWidth * 0.5, direction: "forward" },
+      ],
+      edge: Math.max(0.2, Math.min(0.5, half * 0.08)),
+    };
+  }
+
+  function routeDetails(samples) {
+    return turnMarks(samples).map((mark) => ({
+      sample: mark.sample,
+      turn: mark.turn,
+      crosswalk: Math.abs(mark.turn) > 55,
+    }));
+  }
+
   function orient(ax, az, bx, bz, cx, cz) {
     return (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
   }
@@ -629,6 +651,8 @@
     offsetPoint,
     ribbonWidth,
     turnMarks,
+    laneLayout,
+    routeDetails,
     wrap180,
     bearing,
     prepareRoute,

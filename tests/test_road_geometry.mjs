@@ -7,6 +7,8 @@ const fail = (msg, extra) => {
 };
 
 const kinds = ["straight", "scurve", "right90", "left90", "uturn"];
+const lanes = RM.laneLayout();
+if (lanes.lanes.length !== 2 || lanes.laneWidth < 2.7 || lanes.laneWidth > 3.6) fail("invalid lane layout", lanes);
 
 function worldSamples(route) {
   const samples = [];
@@ -32,6 +34,7 @@ for (const kind of kinds) {
   if (samples.length < 20) fail(kind + " too few samples", samples.length);
 
   if (RM.ribbonFolded(samples, -RM.ROAD_HALF, RM.ROAD_HALF)) fail(kind + " road ribbon folded");
+  if (!Array.isArray(RM.routeDetails(samples))) fail(kind + " route details missing");
   const railLine = (lat) => samples.map((sample) => RM.offsetPoint(sample, RM.clampLat(sample, lat), false));
   if (RM.polylineSelfIntersects(railLine(-RM.RAIL_LAT))) fail(kind + " left rail folded");
   if (RM.polylineSelfIntersects(railLine(RM.RAIL_LAT))) fail(kind + " right rail folded");
