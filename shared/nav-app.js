@@ -940,6 +940,18 @@
     laneMesh.visible = true;
     const SHOW_ROUTE_MARKINGS = true;
 
+    function headingStep(a, b) {
+      let d = b - a;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      return Math.abs(d);
+    }
+
+    function sharpJoin(samples, i) {
+      if (i <= 0 || i >= samples.length - 1) return false;
+      return headingStep(samples[i - 1].hd, samples[i].hd) > 0.12 || headingStep(samples[i].hd, samples[i + 1].hd) > 0.12;
+    }
+
     function writeRibbon(mesh, samples, lat0, lat1, y, uvMode) {
       const n = samples.length;
       ensureRibbon(mesh, n, 2);
@@ -947,8 +959,9 @@
       const uv = mesh.geometry.attributes.uv.array;
       for (let i = 0; i < n; i++) {
         const sample = samples[i];
-        const a = RM.offsetPoint(sample, lat0);
-        const b = RM.offsetPoint(sample, lat1);
+        const broken = uvMode === "lane" && sharpJoin(samples, i);
+        const a = broken ? { x: sample.x, z: sample.z } : RM.offsetPoint(sample, lat0);
+        const b = broken ? { x: sample.x, z: sample.z } : RM.offsetPoint(sample, lat1);
         const o = i * 6;
         pos[o] = a.x; pos[o + 1] = y; pos[o + 2] = a.z;
         pos[o + 3] = b.x; pos[o + 4] = y; pos[o + 5] = b.z;
@@ -979,9 +992,10 @@
       const uv = mesh.geometry.attributes.uv.array;
       for (let i = 0; i < n; i++) {
         const sample = samples[i];
+        const broken = sharpJoin(samples, i);
         const centerLat = RM.clampLat(sample, lat);
-        const inner = RM.offsetPoint(sample, centerLat - halfW, false);
-        const outer = RM.offsetPoint(sample, centerLat + halfW, false);
+        const inner = broken ? { x: sample.x, z: sample.z } : RM.offsetPoint(sample, centerLat - halfW, false);
+        const outer = broken ? { x: sample.x, z: sample.z } : RM.offsetPoint(sample, centerLat + halfW, false);
         const o = i * 12;
         pos[o] = inner.x; pos[o + 1] = y0; pos[o + 2] = inner.z;
         pos[o + 3] = outer.x; pos[o + 4] = y0; pos[o + 5] = outer.z;
