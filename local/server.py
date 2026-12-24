@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""读取 gpsd，并向网页提供位置。用法: python3 server.py  (加 --sim 为模拟轨迹)"""
+"""读取 gpsd 并向网页提供位置。"""
 import json, os, socket, sys, threading, time
 from functools import partial
 from urllib.parse import urlparse, parse_qs
@@ -66,15 +66,6 @@ def gps_loop():
             print("gpsd 连接失败，3 秒后重试:", e)
         pos = {"fix": False}
         time.sleep(3)
-
-def sim_loop():
-    global pos
-    i = 0
-    while True:
-        pos = {"fix": True, "lat": 39.9087, "lon": 116.3975 + (i % 300) * 0.00012,
-               "speed": 10, "t": time.time()}
-        i += 1
-        time.sleep(1)
 
 VOICE = "zh-CN-XiaoxiaoNeural"
 tts_cache = {}
@@ -155,7 +146,7 @@ if __name__ == "__main__":
     load_env()
     if not os.environ.get("AMAP_KEY") or not os.environ.get("AMAP_SECURITY_CODE"):
         print("警告: 未配置 AMAP_KEY / AMAP_SECURITY_CODE，地图将无法加载。见 .env.example")
-    threading.Thread(target=sim_loop if "--sim" in sys.argv else gps_loop, daemon=True).start()
+    threading.Thread(target=gps_loop, daemon=True).start()
     host = os.environ.get("NAV_HOST", "127.0.0.1")
     print(f"打开 http://{host}:8000")
     ThreadingHTTPServer((host, 8000), partial(Handler, directory=HERE)).serve_forever()

@@ -31,5 +31,5 @@ node tests/test_road_geometry.mjs
 node tests/test_nav_logic.mjs
 node tests/test_secrets.mjs
 python3 cf/build.py
-python3 local/server.py --sim
+python3 local/server.py
 ```

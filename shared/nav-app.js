@@ -120,7 +120,7 @@
   function start() {
     const map = new AMap.Map("map", {
       viewMode: "3D", zoom: 17.5, pitch: 55, rotation: 0,
-      center: [116.397428, 39.90923], mapStyle: "amap://styles/darkblue",
+      center: [116.397428, 39.90923], mapStyle: "amap://styles/dark",
       features: ["bg", "road", "building", "point"],
     });
     const trafficLayer = new AMap.TileLayer.Traffic({ zIndex: 10, opacity: 0.9 });
@@ -155,7 +155,7 @@
         if (!jmap) {
           jmap = new AMap.Map("jmap", {
             viewMode: "2D", zoom: 18.5, pitch: 0, rotation: 0,
-            center: [116.397428, 39.90923], mapStyle: "amap://styles/darkblue",
+            center: [116.397428, 39.90923], mapStyle: "amap://styles/dark",
             features: ["bg", "road", "building", "point"],
             dragEnable: false, zoomEnable: false, scrollWheel: false, doubleClickZoom: false, keyboardEnable: false,
             animateEnable: false,
@@ -614,7 +614,7 @@
     $("sat").onclick = () => {
       const on = $("sat").classList.toggle("on");
       if (on) { satLayer.setMap(map); map.setMapStyle("amap://styles/normal"); }
-      else { satLayer.setMap(null); map.setMapStyle("amap://styles/darkblue"); }
+      else { satLayer.setMap(null); map.setMapStyle("amap://styles/dark"); }
     };
     const placeSearch = new AMap.PlaceSearch({ city: "全国" });
     const autoComplete = new AMap.AutoComplete({ city: "全国" });

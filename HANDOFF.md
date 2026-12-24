@@ -9,7 +9,7 @@ Linux 车机导航 demo，个人学习/演示、非商用。版式照清扫车�
 ## 结构
 - `shared/`：`cf/` 与 `local/` 共用。`nav-app.js` 导航与 3D，`nav-logic.js` 偏航/进度纯逻辑，`nav.css` 界面样式，`road-math.js`，`tts-gec.mjs`，以及 `img/`、`tex/`、`models/`、`three.min.js`。
 - `cf/`：Cloudflare Worker 生产入口。`index.html`、`worker-template.js`、`build.py`（从 `shared/` 内嵌页面与素材生成 `worker.js`）、`deploy.py`。
-- `local/`：本地版。`server.py` 读 gpsd 或 `--sim`，提供 `/pos`、`/tts`、`/config.js`，静态页在 `local/`，素材从 `shared/` 读取。
+- `local/`：本地版。`server.py` 读 gpsd，提供 `/pos`、`/tts`、`/config.js`，静态页在 `local/`，素材从 `shared/` 读取。
 
 手机只支持横屏。竖屏显示「请横屏使用」遮罩，转到横屏后自动消失并触发地图与 Three.js resize。桌面端保持左右分栏。
 
@@ -21,7 +21,7 @@ Linux 车机导航 demo，个人学习/演示、非商用。版式照清扫车�
 
 ## 导航功能现状
 高德 JS API 2.0；道路吸附 35 米；模拟行驶一键启动。路口放大仍是第二地图实例，距转弯 300 米内显示。
-偏航重规划失败后按 5s → 10s → 20s → 30s 冷却，成功播报 15 秒内去重。GPS 尚未吸附上路线时（含本地 `--sim` 直线轨迹、只选了目的地但未点模拟行驶）不触发偏航重规划。GPS 模式下航位推算略超前时，小幅回退会原地等待，避免车标倒车；只有大幅回退才重定位。
+偏航重规划失败后按 5s → 10s → 20s → 30s 冷却，成功播报 15 秒内去重。GPS 尚未吸附上路线时（含页面模拟行驶按钮、只选了目的地但未点模拟行驶）不触发偏航重规划。GPS 模式下航位推算略超前时，小幅回退会原地等待，避免车标倒车；只有大幅回退才重定位。
 
 ## 3D 场景
 Three.js 前视场景，道路按规划路线中心线挤出。路线先做拐角圆角再等距采样，路面、人行道、路缘和护栏共用同一套平滑法线，护栏与路缘为连续挤出带。车道线画在与路面同顶点的贴地图层上。树、楼、灌木、路灯在路线加载时按固定里程预生成，并用整条路线净空检测避免穿模；行驶中只做坐标变换，不重排位置。模型与贴图在 `shared/models`、`shared/tex`。贴图 `flipY=false`，罐车 `rotation.y=PI`。
