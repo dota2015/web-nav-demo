@@ -770,8 +770,11 @@
     };
     window.addEventListener("resize", applyQuality);
     const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 900);
-    scene.add(new THREE.HemisphereLight(0xd8ecff, 0x54604c, 0.85));
-    const sun = new THREE.DirectionalLight(0xffd9a8, 2.6);
+    scene.add(new THREE.HemisphereLight(0xd8ecff, 0x3d4a42, 1.05));
+    const fill = new THREE.DirectionalLight(0xb7d7ef, 0.42);
+    fill.position.set(36, 18, 42);
+    scene.add(fill);
+    const sun = new THREE.DirectionalLight(0xffd9a8, 2.25);
     sun.position.set(-42, 26, -60); sun.castShadow = true;
     sun.shadow.mapSize.set(1024, 1024);
     Object.assign(sun.shadow.camera, { left: -30, right: 30, top: 34, bottom: -30, near: 5, far: 150 });
@@ -806,6 +809,38 @@
     const lineMat = new THREE.MeshStandardMaterial({ color: 0xe9edee, roughness: 0.8 });
     const railMat = new THREE.MeshStandardMaterial({ color: 0xd7dde2, roughness: 0.35, metalness: 0.7 });
     const curbMat = new THREE.MeshStandardMaterial({ color: 0xb4b9bd, roughness: 0.9 });
+
+    function makeBuildingMaterial() {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 512;
+      const g = canvas.getContext("2d");
+      const gradient = g.createLinearGradient(0, 0, 0, 512);
+      gradient.addColorStop(0, "#d5d0c7");
+      gradient.addColorStop(0.55, "#aeb4b9");
+      gradient.addColorStop(1, "#777f86");
+      g.fillStyle = gradient;
+      g.fillRect(0, 0, 512, 512);
+      g.fillStyle = "rgba(35,48,58,.62)";
+      for (let y = 28; y < 480; y += 48) {
+        for (let x = 24; x < 500; x += 44) {
+          const w = 24 + ((x * 13 + y * 7) % 12);
+          const h = 20 + ((x * 5 + y * 11) % 10);
+          g.fillRect(x, y, w, h);
+          g.fillStyle = "rgba(225,235,236,.25)";
+          g.fillRect(x + 3, y + 3, Math.max(3, w - 6), 2);
+          g.fillStyle = "rgba(35,48,58,.62)";
+        }
+      }
+      g.strokeStyle = "rgba(255,255,255,.16)";
+      g.lineWidth = 3;
+      for (let y = 18; y < 512; y += 48) { g.beginPath(); g.moveTo(0, y); g.lineTo(512, y); g.stroke(); }
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+      texture.anisotropy = 8;
+      return new THREE.MeshStandardMaterial({ map: texture, roughness: 0.76, metalness: 0.04 });
+    }
+    const buildingMat = makeBuildingMaterial();
 
     function makeRibbon(mat) {
       const geo = new THREE.BufferGeometry();
@@ -1072,7 +1107,7 @@
       }
       for (const group of chunks.values()) {
         const mesh = new THREE.InstancedMesh(geo, mat, group.length);
-        mesh.castShadow = false;
+        mesh.castShadow = itemKindCanCastShadow(items) && items.length < 80;
         mesh.receiveShadow = false;
         mesh.frustumCulled = true;
         for (let i = 0; i < group.length; i++) {
@@ -1088,6 +1123,10 @@
         sceneryRoot.add(mesh);
         sceneryMeshes.push(mesh);
       }
+    }
+
+    function itemKindCanCastShadow(items) {
+      return items.length > 0 && items[0].kind === "tree";
     }
 
     function rebuildScenery(route, carS) {
@@ -1131,7 +1170,7 @@
         sceneryMeshes[sceneryMeshes.length - 1].userData.ownGeo = true;
       }
       const bldgGeo = new THREE.BoxGeometry(12, 16, 12);
-      const bldgMesh = buildings.length ? new THREE.InstancedMesh(bldgGeo, new THREE.MeshStandardMaterial({ color: 0xc9bda9, roughness: 0.9 }), buildings.length) : null;
+      const bldgMesh = buildings.length ? new THREE.InstancedMesh(bldgGeo, buildingMat, buildings.length) : null;
       if (bldgMesh) {
         bldgMesh.userData.ownGeo = true;
         bldgMesh.castShadow = false;
@@ -1232,6 +1271,23 @@
 
     const truck = new THREE.Group();
     scene.add(truck);
+    const shadowCanvas = document.createElement("canvas");
+    shadowCanvas.width = shadowCanvas.height = 128;
+    const shadowContext = shadowCanvas.getContext("2d");
+    const shadowGradient = shadowContext.createRadialGradient(64, 64, 8, 64, 64, 62);
+    shadowGradient.addColorStop(0, "rgba(5,10,12,.55)");
+    shadowGradient.addColorStop(0.55, "rgba(5,10,12,.25)");
+    shadowGradient.addColorStop(1, "rgba(5,10,12,0)");
+    shadowContext.fillStyle = shadowGradient;
+    shadowContext.fillRect(0, 0, 128, 128);
+    const contactShadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(5.2, 9.2),
+      new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(shadowCanvas), transparent: true, depthWrite: false })
+    );
+    contactShadow.rotation.x = -Math.PI / 2;
+    contactShadow.position.y = 0.018;
+    contactShadow.renderOrder = 1;
+    truck.add(contactShadow);
     const brushes = [];
     [-1.55, 1.55].forEach((x) => {
       const g = new THREE.Group();
