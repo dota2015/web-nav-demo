@@ -1214,10 +1214,6 @@
       writeRibbon(walkR, samples, 5.7, 9.2, 0.08);
       writeRibbon(grassL, samples, -22, -9.3, -0.02);
       writeRibbon(grassR, samples, 9.3, 22, -0.02);
-      writeProfile(railL, samples, -RM.RAIL_LAT, 0.06, 0.62, 0.94);
-      writeProfile(railR, samples, RM.RAIL_LAT, 0.06, 0.62, 0.94);
-      writeProfile(railL2, samples, -RM.RAIL_LAT, 0.045, 0.34, 0.5);
-      writeProfile(railR2, samples, RM.RAIL_LAT, 0.045, 0.34, 0.5);
       writeProfile(curbL, samples, -RM.CURB_LAT, 0.21, 0.02, 0.24);
       writeProfile(curbR, samples, RM.CURB_LAT, 0.21, 0.02, 0.24);
       addRoadDetails(samples);
