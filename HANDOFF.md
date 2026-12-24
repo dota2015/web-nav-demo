@@ -7,7 +7,7 @@
 Linux 车机导航 demo，个人学习/演示、非商用。版式照清扫车作业引导系统：左栏班次/统计/小地图/剩余里程/ETA/模拟行驶；右栏速度圈、清扫状态、引导卡、视角切换、路况/卫星/语音、进度条、底部工具栏。
 
 ## 结构
-- `shared/`：`cf/` 与 `local/` 共用。`nav-app.js` 导航与 3D，`nav-logic.js` 偏航/进度纯逻辑，`nav.css` 界面样式，`road-math.js`，`tts-gec.mjs`，以及 `img/`、`tex/`、`models/`、`three.min.js`、`surround.mp4`。
+- `shared/`：`cf/` 与 `local/` 共用。`nav-app.js` 导航与 3D，`nav-logic.js` 偏航/进度纯逻辑，`nav.css` 界面样式，`road-math.js`，`tts-gec.mjs`，以及 `img/`、`tex/`、`models/`、`three.min.js`。
 - `cf/`：Cloudflare Worker 生产入口。`index.html`、`worker-template.js`、`build.py`（从 `shared/` 内嵌页面与素材生成 `worker.js`）、`deploy.py`。
 - `local/`：本地版。`server.py` 读 gpsd 或 `--sim`，提供 `/pos`、`/tts`、`/config.js`，静态页在 `local/`，素材从 `shared/` 读取。
 

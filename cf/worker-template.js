@@ -1,6 +1,5 @@
 const HTML = __HTML__;
 const IMGS = __IMGS__;
-const VID = __VID__;
 const THREEJS = __THREE__;
 let clockSkewSec = 0;
 function gec() {
@@ -88,12 +87,6 @@ export default {
     }
     if (u.pathname === "/three.min.js") {
       return new Response(THREEJS, { headers: { "Content-Type": "application/javascript", "Cache-Control": "public, max-age=86400" } });
-    }
-    if (u.pathname === "/surround.mp4") {
-      const bin = atob(VID);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      return new Response(bytes, { headers: { "Content-Type": "video/mp4", "Cache-Control": "public, max-age=86400" } });
     }
     if (u.pathname === "/" || u.pathname === "/index.html") {
       return new Response(HTML, { headers: { "Content-Type": "text/html; charset=utf-8" } });

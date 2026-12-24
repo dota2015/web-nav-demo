@@ -728,8 +728,6 @@
     loadMask.textContent = "正在加载 3D 场景…";
     host.appendChild(loadMask);
     setTimeout(() => loadMask.remove(), 9000);
-    const vid = document.getElementById("surround");
-    if (vid) vid.style.display = "none";
     if (!window.THREE) { canvas.remove(); return; }
     let renderer;
     try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true }); }

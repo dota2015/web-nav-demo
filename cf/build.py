@@ -33,12 +33,10 @@ for f in sorted(glob.glob(os.path.join(SHARED, "tex", "*.jpg"))):
     imgs["/tex/" + os.path.basename(f)] = base64.b64encode(open(f, "rb").read()).decode()
 for f in sorted(glob.glob(os.path.join(SHARED, "models", "*.bin"))) + sorted(glob.glob(os.path.join(SHARED, "models", "*.jpg"))):
     imgs["/models/" + os.path.basename(f)] = base64.b64encode(open(f, "rb").read()).decode()
-vid = base64.b64encode(open(os.path.join(SHARED, "surround.mp4"), "rb").read()).decode()
 worker = (
     gec + "\n" + tpl
     .replace("__HTML__", json.dumps(html))
     .replace("__IMGS__", json.dumps(imgs))
-    .replace("__VID__", json.dumps(vid))
     .replace("__THREE__", json.dumps(read(os.path.join(SHARED, "three.min.js"))))
 )
 out = os.path.join(CF, "worker.js")

@@ -27,7 +27,6 @@ html,body { margin:0; width:100%; height:100%; height:100dvh; overflow:hidden; o
 #remain { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #remain b { color:#ff8a5c; }
 #right { flex:1; position:relative; overflow:hidden; background:#223; min-width:0; min-height:0; }
-#surround { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; display:none; }
 #sweepPill { position:absolute; z-index:10; top:18px; left:50%; transform:translateX(-50%); background:rgba(0,0,0,.78); color:#fff; border-radius:999px; padding:10px 26px 10px 12px; font-size:24px; font-weight:700; display:flex; align-items:center; gap:10px; white-space:nowrap; }
 #sweepPill .dot { width:38px; height:38px; border-radius:50%; background:#19b96b; display:flex; align-items:center; justify-content:center; font-size:22px; animation:spin 2.4s linear infinite; }
 @keyframes spin { to { transform:rotate(360deg); } }

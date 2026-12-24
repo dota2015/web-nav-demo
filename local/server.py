@@ -17,7 +17,6 @@ MIME = {
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
     ".bin": "application/octet-stream",
-    ".mp4": "video/mp4",
     ".glb": "model/gltf-binary",
 }
 
@@ -142,7 +141,7 @@ class Handler(SimpleHTTPRequestHandler):
             super().do_GET()
         elif path.startswith("/shared/"):
             self.send_shared(path)
-        elif path in ("/three.min.js", "/surround.mp4"):
+        elif path == "/three.min.js":
             self.send_path(safe_shared(path.lstrip("/")))
         elif path.startswith("/tex/") or path.startswith("/models/") or path.startswith("/img/"):
             self.send_path(safe_shared(path.lstrip("/")))
