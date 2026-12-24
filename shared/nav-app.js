@@ -937,8 +937,8 @@
     });
     const laneMesh = makeRibbon(laneMat);
     laneMesh.renderOrder = 2;
-    laneMesh.visible = false;
-    const SHOW_ROUTE_MARKINGS = false;
+    laneMesh.visible = true;
+    const SHOW_ROUTE_MARKINGS = true;
 
     function writeRibbon(mesh, samples, lat0, lat1, y, uvMode) {
       const n = samples.length;
