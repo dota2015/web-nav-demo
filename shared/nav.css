@@ -229,3 +229,5 @@ button:disabled { opacity:.4; }
   42%, 70% { transform:rotate(-90deg); }
   100% { transform:rotate(0deg); }
 }
+
+#map .amap-layer-tile { filter: brightness(.55) invert(.9) hue-rotate(180deg) saturate(.75); }
