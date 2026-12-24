@@ -902,6 +902,8 @@
     });
     const laneMesh = makeRibbon(laneMat);
     laneMesh.renderOrder = 2;
+    laneMesh.visible = false;
+    const SHOW_ROUTE_MARKINGS = false;
 
     function writeRibbon(mesh, samples, lat0, lat1, y, uvMode) {
       const n = samples.length;
@@ -976,6 +978,7 @@
 
     function addRoadDetails(samples) {
       clearRouteDetails();
+      if (!SHOW_ROUTE_MARKINGS) return;
       const details = RM.routeDetails(samples);
       for (const detail of details) {
         const sample = detail.sample;
@@ -1153,7 +1156,7 @@
 
     function writeRouteRibbons(samples) {
       writeRibbon(roadMesh, samples, -5.5, 5.5, 0.01);
-      writeRibbon(laneMesh, samples, -5.5, 5.5, 0.028, "lane");
+      if (SHOW_ROUTE_MARKINGS) writeRibbon(laneMesh, samples, -5.5, 5.5, 0.028, "lane");
       writeRibbon(walkL, samples, -9.2, -5.7, 0.08);
       writeRibbon(walkR, samples, 5.7, 9.2, 0.08);
       writeRibbon(grassL, samples, -22, -9.3, -0.02);
@@ -1360,6 +1363,10 @@
 
     let lastCrossS = -999, lastCrossHead = 999;
     function updateCross(route, carS, carHead) {
+      if (!SHOW_ROUTE_MARKINGS) {
+        crossMesh.visible = false;
+        return;
+      }
       if (!route) {
         crossMesh.visible = false;
         return;
