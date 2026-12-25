@@ -97,7 +97,7 @@ class Handler(SimpleHTTPRequestHandler):
     def tts(self):
         text = parse_qs(urlparse(self.path).query).get("text", [""])[0][:100]
         try:
-            audio = tts_cache.get(text) or asyncio.run(asyncio.wait_for(synth(text), 8))
+            audio = tts_cache.get(text) or asyncio.run(asyncio.wait_for(synth(text), 20))
         except Exception as e:
             print("TTS 失败:", e)
             return self.send_error(502)

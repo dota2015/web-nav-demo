@@ -471,6 +471,11 @@
     }
     function frameBody(dt) {
       if (route) {
+        // Keep the route overlay attached while the map follows the simulated vehicle.
+        if (sim) {
+          casing.setMap(map);
+          line.setMap(map);
+        }
         const nowMs = performance.now();
         const hudDue = nowMs - lastHudAt >= 100;
         if (sim) {
