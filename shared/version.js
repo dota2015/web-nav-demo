@@ -1,6 +1,6 @@
 (function (root) {
   const VERSION = "1.1.2";
-  const BUILD = "20261224-gps-dark";
+  const BUILD = "20261225-no-map-filter";
   const info = {
     version: VERSION,
     build: BUILD,
